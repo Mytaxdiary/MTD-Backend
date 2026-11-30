@@ -381,6 +381,24 @@ export class CreateSuppressionDto {
   notes?: string;
 }
 
+export class UpdateSuppressionDto {
+  @ApiPropertyOptional({ enum: SuppressionReason })
+  @IsEnum(SuppressionReason)
+  @IsOptional()
+  reason?: SuppressionReason;
+
+  @ApiPropertyOptional({ enum: SuppressionScope })
+  @IsEnum(SuppressionScope)
+  @IsOptional()
+  scope?: SuppressionScope;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  @MaxLength(512)
+  notes?: string;
+}
+
 export class SuppressionsQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional({ enum: SuppressionValueType })
   @IsEnum(SuppressionValueType)

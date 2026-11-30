@@ -105,4 +105,7 @@ export const envValidationSchema = Joi.object({
       otherwise: Joi.string().trim().min(1).required(),
     }),
   }),
+
+  // Cal.com booking webhooks (optional until wired in Cal.com dashboard)
+  CALCOM_WEBHOOK_SECRET: Joi.string().allow('').optional(),
 });

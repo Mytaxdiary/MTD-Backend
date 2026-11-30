@@ -32,6 +32,7 @@ import {
   UpdateContactDto,
   UpdateFirmDto,
   UpdateSequenceDto,
+  UpdateSuppressionDto,
   UpdateTaskDto,
   UpdateTemplateDto,
 } from './dto/outreach.dto';
@@ -192,6 +193,11 @@ export class OutreachController {
   @HttpCode(HttpStatus.CREATED)
   createSuppression(@Body() dto: CreateSuppressionDto) {
     return this.outreach.createSuppression(dto);
+  }
+
+  @Patch('suppressions/:id')
+  updateSuppression(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateSuppressionDto) {
+    return this.outreach.updateSuppression(id, dto);
   }
 
   @Delete('suppressions/:id')

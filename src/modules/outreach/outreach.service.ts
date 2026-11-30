@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, LessThanOrEqual, Like, Repository } from 'typeorm';
 import { randomUUID } from 'crypto';
@@ -7,6 +7,7 @@ import {
   ProspectStatus,
   SuppressionValueType,
   TaskStatus,
+  TaskType,
   TouchChannel,
   TouchDirection,
   TouchEventType,
@@ -36,6 +37,7 @@ import {
   UpdateContactDto,
   UpdateFirmDto,
   UpdateSequenceDto,
+  UpdateSuppressionDto,
   UpdateTaskDto,
   UpdateTemplateDto,
 } from './dto/outreach.dto';
@@ -51,6 +53,8 @@ function pageMeta(total: number, page: number, limit: number) {
 
 @Injectable()
 export class OutreachService {
+  private readonly logger = new Logger(OutreachService.name);
+
   constructor(
     @InjectRepository(Firm) private readonly firms: Repository<Firm>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
@@ -320,18 +324,18 @@ export class OutreachService {
 
     const blocked = await this.checkSendBlocked(contact);
     if (blocked) {
+      const detail = await this.describeBlock(contact, blocked);
       await this.createTouchpoint({
         contactId: contact.id,
         firmId: contact.firmId,
         channel: TouchChannel.SYSTEM,
         direction: TouchDirection.SYSTEM,
         eventType: TouchEventType.SEND_BLOCKED,
-        summary: `Send blocked: ${blocked}`,
+        summary: `Send blocked: ${detail}`,
         sequenceId: contact.currentSequenceId,
         stepNumber: contact.currentStep ?? undefined,
       });
-      // persist block reason on last touch — summary is enough for MVP
-      return { ok: false, blocked, contact };
+      return { ok: false, blocked, detail, contact };
     }
 
     const seq = await this.getSequence(contact.currentSequenceId);
@@ -392,11 +396,19 @@ export class OutreachService {
     const contact = await this.contacts.findOne({ where: { id: contactId } });
     if (!contact) throw new NotFoundException('Contact not found');
     const blocked = await this.checkSendBlocked(contact, { ignoreHold: true });
-    if (blocked && blocked !== BlockReason.OTHER) {
-      // still allow release flag clear only if not suppressed/dnc
-      if (blocked === BlockReason.SUPPRESSED || blocked === BlockReason.DO_NOT_CONTACT) {
-        throw new BadRequestException(`Cannot release: ${blocked}`);
-      }
+    if (blocked === BlockReason.SUPPRESSED || blocked === BlockReason.DO_NOT_CONTACT) {
+      const detail = await this.describeBlock(contact, blocked);
+      await this.createTouchpoint({
+        contactId: contact.id,
+        firmId: contact.firmId,
+        channel: TouchChannel.SYSTEM,
+        direction: TouchDirection.SYSTEM,
+        eventType: TouchEventType.SEND_BLOCKED,
+        summary: `Release blocked: ${detail}`,
+        sequenceId: contact.currentSequenceId || undefined,
+        stepNumber: contact.currentStep ?? undefined,
+      });
+      throw new BadRequestException(`Cannot release: ${detail}`);
     }
     contact.sendHeld = false;
     if (contact.status === ProspectStatus.NEW) {
@@ -411,6 +423,12 @@ export class OutreachService {
   ): Promise<BlockReason | null> {
     if (contact.doNotContact) return BlockReason.DO_NOT_CONTACT;
     if (!opts?.ignoreHold && contact.sendHeld) return BlockReason.OTHER; // held
+    const hit = await this.findSuppressionHit(contact);
+    if (hit) return BlockReason.SUPPRESSED;
+    return null;
+  }
+
+  private async findSuppressionHit(contact: Contact): Promise<Suppression | null> {
     const email = contact.email.toLowerCase();
     const domain = email.includes('@') ? email.split('@')[1] : '';
     const where: FindOptionsWhere<Suppression>[] = [
@@ -419,9 +437,22 @@ export class OutreachService {
     if (domain) {
       where.push({ value: domain, valueType: SuppressionValueType.DOMAIN });
     }
-    const hit = await this.suppressions.findOne({ where });
-    if (hit) return BlockReason.SUPPRESSED;
-    return null;
+    return this.suppressions.findOne({ where });
+  }
+
+  private async describeBlock(contact: Contact, reason: BlockReason): Promise<string> {
+    if (reason === BlockReason.DO_NOT_CONTACT) {
+      return 'do_not_contact (contact flagged)';
+    }
+    if (reason === BlockReason.SUPPRESSED) {
+      const hit = await this.findSuppressionHit(contact);
+      if (hit) {
+        return `suppressed (${hit.valueType}=${hit.value}, reason=${hit.reason})`;
+      }
+      return 'suppressed';
+    }
+    if (reason === BlockReason.OTHER) return 'send_held';
+    return reason;
   }
 
   // ---- Tasks / today queue ----
@@ -493,6 +524,15 @@ export class OutreachService {
     return this.suppressions.save(row);
   }
 
+  async updateSuppression(id: string, dto: UpdateSuppressionDto) {
+    const row = await this.suppressions.findOne({ where: { id } });
+    if (!row) throw new NotFoundException('Suppression not found');
+    if (dto.reason !== undefined) row.reason = dto.reason;
+    if (dto.scope !== undefined) row.scope = dto.scope;
+    if (dto.notes !== undefined) row.notes = dto.notes;
+    return this.suppressions.save(row);
+  }
+
   async deleteSuppression(id: string) {
     const row = await this.suppressions.findOne({ where: { id } });
     if (!row) throw new NotFoundException('Suppression not found');
@@ -553,6 +593,314 @@ export class OutreachService {
     const campaign = await this.campaigns.findOne({ where: { id } });
     if (!campaign) throw new NotFoundException('Campaign not found');
     campaign.releaseHeld = false;
-    return this.campaigns.save(campaign);
+    await this.campaigns.save(campaign);
+
+    const onSequence = await this.contacts.find({
+      where: { currentSequenceId: campaign.sequenceId },
+    });
+    const blocked: Array<{ contactId: string; email: string; detail: string }> = [];
+    for (const contact of onSequence) {
+      const reason = await this.checkSendBlocked(contact, { ignoreHold: true });
+      if (reason === BlockReason.SUPPRESSED || reason === BlockReason.DO_NOT_CONTACT) {
+        const detail = await this.describeBlock(contact, reason);
+        blocked.push({ contactId: contact.id, email: contact.email, detail });
+        await this.createTouchpoint({
+          contactId: contact.id,
+          firmId: contact.firmId,
+          channel: TouchChannel.SYSTEM,
+          direction: TouchDirection.SYSTEM,
+          eventType: TouchEventType.SEND_BLOCKED,
+          summary: `Campaign release blocked: ${detail}`,
+          sequenceId: contact.currentSequenceId || undefined,
+          stepNumber: contact.currentStep ?? undefined,
+          campaignId: campaign.id,
+        });
+      }
+    }
+
+    return {
+      campaign,
+      blockedCount: blocked.length,
+      blocked,
+      note:
+        blocked.length > 0
+          ? 'Wave released, but some contacts on this sequence are suppressed/DNC and must not be sent.'
+          : 'Wave released. Per-contact send holds still apply until each contact is released.',
+    };
+  }
+
+  /**
+   * Cal.com webhook:
+   * Step 1 — receive + verify (controller)
+   * Step 2 — match contact, write demo touchpoint, update status / stop cold sequence
+   * Step 3 — create prospect if unknown; open prepare_demo task on booking
+   */
+  async handleCalcomWebhook(body: unknown) {
+    const parsed = this.parseCalcomPayload(body);
+    const { triggerEvent, email, startTime, uid, attendeeName, title } = parsed;
+
+    this.logger.log(
+      `Cal.com webhook: ${triggerEvent} email=${email || 'n/a'} uid=${uid || 'n/a'} start=${startTime || 'n/a'}`,
+    );
+
+    const eventType = this.mapCalcomTrigger(triggerEvent);
+    if (!eventType) {
+      return {
+        received: true,
+        triggerEvent,
+        email,
+        startTime,
+        uid,
+        handled: false,
+        note: `Ignored trigger ${triggerEvent}`,
+      };
+    }
+
+    if (!email) {
+      return {
+        received: true,
+        triggerEvent,
+        email: null,
+        startTime,
+        uid,
+        handled: false,
+        note: 'No attendee email in payload',
+      };
+    }
+
+    let contact = await this.contacts.findOne({ where: { email } });
+    let createdContact = false;
+    if (!contact && eventType === TouchEventType.DEMO_BOOKED) {
+      contact = await this.createContactFromCalcomBooking(email, attendeeName);
+      createdContact = true;
+    }
+
+    if (!contact) {
+      return {
+        received: true,
+        triggerEvent,
+        email,
+        startTime,
+        uid,
+        handled: false,
+        note: 'No matching outreach contact (create only on BOOKING_CREATED)',
+      };
+    }
+
+    const when = startTime ? ` at ${startTime}` : '';
+    const summary = [
+      `Cal.com ${eventType.replace(/_/g, ' ')}${when}`,
+      title ? `(${title})` : null,
+      uid ? `uid=${uid}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    const touch = await this.createTouchpoint({
+      contactId: contact.id,
+      firmId: contact.firmId,
+      channel: TouchChannel.CALENDLY,
+      direction: TouchDirection.INBOUND,
+      eventType,
+      summary,
+      sequenceId: contact.currentSequenceId || undefined,
+      stepNumber: contact.currentStep ?? undefined,
+    });
+
+    if (eventType === TouchEventType.DEMO_BOOKED) {
+      contact.status = ProspectStatus.IN_CONVERSATION;
+      if (contact.currentSequenceId) {
+        const seqId = contact.currentSequenceId;
+        contact.currentSequenceId = undefined;
+        contact.currentStep = undefined;
+        await this.contacts.save(contact);
+        await this.createTouchpoint({
+          contactId: contact.id,
+          firmId: contact.firmId,
+          channel: TouchChannel.SYSTEM,
+          direction: TouchDirection.SYSTEM,
+          eventType: TouchEventType.NOTE,
+          summary: 'Cold/trial sequence stopped after Cal.com demo booked',
+          sequenceId: seqId,
+        });
+      } else {
+        await this.contacts.save(contact);
+      }
+
+      let dueAt = startTime ? new Date(startTime) : new Date();
+      if (Number.isNaN(dueAt.getTime())) dueAt = new Date();
+      const existingTask = await this.tasks.findOne({
+        where: {
+          contactId: contact.id,
+          type: TaskType.PREPARE_DEMO,
+          status: TaskStatus.OPEN,
+        },
+      });
+      if (!existingTask) {
+        await this.tasks.save(
+          this.tasks.create({
+            contactId: contact.id,
+            type: TaskType.PREPARE_DEMO,
+            dueAt,
+            priority: 2,
+            status: TaskStatus.OPEN,
+            generatedByRule: 'calcom_booking_created',
+          }),
+        );
+      }
+    } else if (eventType === TouchEventType.DEMO_CANCELLED) {
+      if (contact.status === ProspectStatus.IN_CONVERSATION) {
+        contact.status = ProspectStatus.ENGAGED;
+        await this.contacts.save(contact);
+      }
+      const openDemoTasks = await this.tasks.find({
+        where: {
+          contactId: contact.id,
+          type: TaskType.PREPARE_DEMO,
+          status: TaskStatus.OPEN,
+        },
+      });
+      for (const t of openDemoTasks) {
+        t.status = TaskStatus.SKIPPED;
+        t.skipReason = 'Demo cancelled in Cal.com';
+        await this.tasks.save(t);
+      }
+    } else if (eventType === TouchEventType.DEMO_RESCHEDULED) {
+      contact.status = ProspectStatus.IN_CONVERSATION;
+      await this.contacts.save(contact);
+      const openDemoTasks = await this.tasks.find({
+        where: {
+          contactId: contact.id,
+          type: TaskType.PREPARE_DEMO,
+          status: TaskStatus.OPEN,
+        },
+      });
+      const dueAt = startTime ? new Date(startTime) : new Date();
+      if (!Number.isNaN(dueAt.getTime())) {
+        if (openDemoTasks.length === 0) {
+          await this.tasks.save(
+            this.tasks.create({
+              contactId: contact.id,
+              type: TaskType.PREPARE_DEMO,
+              dueAt,
+              priority: 2,
+              status: TaskStatus.OPEN,
+              generatedByRule: 'calcom_booking_rescheduled',
+            }),
+          );
+        } else {
+          for (const t of openDemoTasks) {
+            t.dueAt = dueAt;
+            await this.tasks.save(t);
+          }
+        }
+      }
+    }
+
+    return {
+      received: true,
+      triggerEvent,
+      email,
+      startTime,
+      uid,
+      handled: true,
+      createdContact,
+      contactId: contact.id,
+      touchpointId: touch.id,
+      eventType,
+    };
+  }
+
+  private parseCalcomPayload(body: unknown): {
+    triggerEvent: string;
+    email: string | null;
+    startTime: string | null;
+    uid: string | null;
+    attendeeName: string | null;
+    title: string | null;
+  } {
+    const root = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+    const triggerEvent = typeof root.triggerEvent === 'string' ? root.triggerEvent : 'UNKNOWN';
+    const payload =
+      root.payload && typeof root.payload === 'object'
+        ? (root.payload as Record<string, unknown>)
+        : root;
+
+    const attendees = Array.isArray(payload.attendees) ? payload.attendees : [];
+    const firstAttendee =
+      attendees[0] && typeof attendees[0] === 'object'
+        ? (attendees[0] as Record<string, unknown>)
+        : null;
+
+    let email: string | undefined =
+      typeof firstAttendee?.email === 'string' ? firstAttendee.email : undefined;
+    if (!email && payload.responses && typeof payload.responses === 'object') {
+      const responses = payload.responses as Record<string, unknown>;
+      const emailField = responses.email;
+      if (typeof emailField === 'string') email = emailField;
+      else if (emailField && typeof emailField === 'object') {
+        const value = (emailField as Record<string, unknown>).value;
+        if (typeof value === 'string') email = value;
+      }
+    }
+
+    let attendeeName: string | null =
+      typeof firstAttendee?.name === 'string' ? firstAttendee.name : null;
+    if (!attendeeName && payload.responses && typeof payload.responses === 'object') {
+      const nameField = (payload.responses as Record<string, unknown>).name;
+      if (typeof nameField === 'string') attendeeName = nameField;
+      else if (nameField && typeof nameField === 'object') {
+        const value = (nameField as Record<string, unknown>).value;
+        if (typeof value === 'string') attendeeName = value;
+      }
+    }
+
+    return {
+      triggerEvent,
+      email: email ? email.toLowerCase().trim() : null,
+      startTime: typeof payload.startTime === 'string' ? payload.startTime : null,
+      uid: typeof payload.uid === 'string' ? payload.uid : null,
+      attendeeName,
+      title:
+        (typeof payload.title === 'string' && payload.title) ||
+        (typeof payload.eventTitle === 'string' && payload.eventTitle) ||
+        null,
+    };
+  }
+
+  private mapCalcomTrigger(triggerEvent: string): TouchEventType | null {
+    switch (triggerEvent) {
+      case 'BOOKING_CREATED':
+        return TouchEventType.DEMO_BOOKED;
+      case 'BOOKING_CANCELLED':
+        return TouchEventType.DEMO_CANCELLED;
+      case 'BOOKING_RESCHEDULED':
+        return TouchEventType.DEMO_RESCHEDULED;
+      default:
+        return null;
+    }
+  }
+
+  private async createContactFromCalcomBooking(email: string, attendeeName: string | null) {
+    const domain = email.includes('@') ? email.split('@')[1] : undefined;
+    const nameParts = (attendeeName || '').trim().split(/\s+/).filter(Boolean);
+    const firstName = nameParts[0] || undefined;
+    const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : undefined;
+
+    let firm = domain ? await this.firms.findOne({ where: { domain } }) : null;
+    if (!firm) {
+      firm = await this.createFirm({
+        name: domain || attendeeName || email,
+        domain,
+      });
+    }
+
+    return this.createContact({
+      firmId: firm.id,
+      email,
+      firstName,
+      lastName,
+      salutation: firstName ? `Hi ${firstName},` : 'Hello,',
+    });
   }
 }

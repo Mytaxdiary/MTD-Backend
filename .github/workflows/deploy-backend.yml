@@ -86,6 +86,9 @@ jobs:
             echo "==> Running database migrations"
             npm run migration:run
 
+            echo "==> Seeding outreach templates (idempotent)"
+            npm run seed:outreach
+
             echo "==> Building NestJS production bundle"
             npm run build
 
