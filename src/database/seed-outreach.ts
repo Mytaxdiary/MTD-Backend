@@ -8,7 +8,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import * as dotenv from 'dotenv';
-import mysql from 'mysql2/promise';
+import { createConnection } from 'mysql2/promise';
 
 dotenv.config({ path: join(process.cwd(), '.env') });
 
@@ -28,7 +28,7 @@ async function seedOutreach(): Promise<void> {
   const sqlPath = join(__dirname, 'sql', 'outreach_002_seed_sequences_templates.sql');
   const sql = readFileSync(sqlPath, 'utf8');
 
-  const conn = await mysql.createConnection({
+  const conn = await createConnection({
     host,
     port,
     user,
