@@ -215,6 +215,7 @@ export class OutreachService {
       sequenceId: dto.sequenceId,
       stepNumber: dto.stepNumber,
       campaignId: dto.campaignId,
+      externalIdsJson: dto.externalIdsJson,
       loggedAt: now,
     });
     return this.touchpoints.save(touch);
@@ -637,10 +638,10 @@ export class OutreachService {
    */
   async handleCalcomWebhook(body: unknown) {
     const parsed = this.parseCalcomPayload(body);
-    const { triggerEvent, email, startTime, uid, attendeeName, title } = parsed;
+    const { triggerEvent, email, startTime, uid, attendeeName, title, guests } = parsed;
 
     this.logger.log(
-      `Cal.com webhook: ${triggerEvent} email=${email || 'n/a'} uid=${uid || 'n/a'} start=${startTime || 'n/a'}`,
+      `Cal.com webhook: ${triggerEvent} email=${email || 'n/a'} guests=${guests.length} uid=${uid || 'n/a'} start=${startTime || 'n/a'}`,
     );
 
     const eventType = this.mapCalcomTrigger(triggerEvent);
@@ -649,6 +650,7 @@ export class OutreachService {
         received: true,
         triggerEvent,
         email,
+        guests,
         startTime,
         uid,
         handled: false,
@@ -661,6 +663,7 @@ export class OutreachService {
         received: true,
         triggerEvent,
         email: null,
+        guests,
         startTime,
         uid,
         handled: false,
@@ -680,6 +683,7 @@ export class OutreachService {
         received: true,
         triggerEvent,
         email,
+        guests,
         startTime,
         uid,
         handled: false,
@@ -688,13 +692,27 @@ export class OutreachService {
     }
 
     const when = startTime ? ` at ${startTime}` : '';
-    const summary = [
-      `Cal.com ${eventType.replace(/_/g, ' ')}${when}`,
-      title ? `(${title})` : null,
-      uid ? `uid=${uid}` : null,
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    const guestPart =
+      guests.length > 0
+        ? `guests: ${guests.map((g) => (g.name ? `${g.name} <${g.email}>` : g.email)).join(', ')}`
+        : null;
+    const summary = this.truncateSummary(
+      [
+        `Cal.com ${eventType.replace(/_/g, ' ')}${when}`,
+        title ? `(${title})` : null,
+        guestPart,
+        uid ? `uid=${uid}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    );
+
+    const externalIdsJson: Record<string, string> = {};
+    if (uid) externalIdsJson.calcom_uid = uid;
+    externalIdsJson.booker_email = email;
+    if (guests.length > 0) {
+      externalIdsJson.guest_emails = guests.map((g) => g.email).join(',');
+    }
 
     const touch = await this.createTouchpoint({
       contactId: contact.id,
@@ -705,7 +723,40 @@ export class OutreachService {
       summary,
       sequenceId: contact.currentSequenceId || undefined,
       stepNumber: contact.currentStep ?? undefined,
+      externalIdsJson,
     });
+
+    // Mirror a short note onto existing guest prospects (do not auto-create them).
+    const guestTouchpointIds: string[] = [];
+    for (const guest of guests) {
+      const guestContact = await this.contacts.findOne({ where: { email: guest.email } });
+      if (!guestContact || guestContact.id === contact.id) continue;
+      const guestSummary = this.truncateSummary(
+        [
+          `Cal.com guest on ${eventType.replace(/_/g, ' ')}`,
+          `booker ${email}`,
+          startTime ? `at ${startTime}` : null,
+          title ? `(${title})` : null,
+          uid ? `uid=${uid}` : null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      );
+      const guestTouch = await this.createTouchpoint({
+        contactId: guestContact.id,
+        firmId: guestContact.firmId,
+        channel: TouchChannel.CALENDLY,
+        direction: TouchDirection.INBOUND,
+        eventType: TouchEventType.NOTE,
+        summary: guestSummary,
+        externalIdsJson: {
+          ...(uid ? { calcom_uid: uid } : {}),
+          booker_email: email,
+          guest_role: 'additional_guest',
+        },
+      });
+      guestTouchpointIds.push(guestTouch.id);
+    }
 
     if (eventType === TouchEventType.DEMO_BOOKED) {
       contact.status = ProspectStatus.IN_CONVERSATION;
@@ -801,14 +852,21 @@ export class OutreachService {
       received: true,
       triggerEvent,
       email,
+      guests: guests.map((g) => g.email),
       startTime,
       uid,
       handled: true,
       createdContact,
       contactId: contact.id,
       touchpointId: touch.id,
+      guestTouchpointIds,
       eventType,
     };
+  }
+
+  private truncateSummary(text: string, max = 512): string {
+    if (text.length <= max) return text;
+    return `${text.slice(0, max - 1)}…`;
   }
 
   private parseCalcomPayload(body: unknown): {
@@ -818,6 +876,7 @@ export class OutreachService {
     uid: string | null;
     attendeeName: string | null;
     title: string | null;
+    guests: Array<{ email: string; name: string | null }>;
   } {
     const root = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
     const triggerEvent = typeof root.triggerEvent === 'string' ? root.triggerEvent : 'UNKNOWN';
@@ -855,9 +914,57 @@ export class OutreachService {
       }
     }
 
+    const organizer =
+      payload.organizer && typeof payload.organizer === 'object'
+        ? (payload.organizer as Record<string, unknown>)
+        : null;
+    const organizerEmail =
+      typeof organizer?.email === 'string' ? organizer.email.toLowerCase().trim() : null;
+
+    const bookerEmail = email ? email.toLowerCase().trim() : null;
+    const guestMap = new Map<string, { email: string; name: string | null }>();
+
+    const addGuest = (rawEmail: unknown, rawName?: unknown) => {
+      if (typeof rawEmail !== 'string') return;
+      const normalized = rawEmail.toLowerCase().trim();
+      if (!normalized || !normalized.includes('@')) return;
+      if (bookerEmail && normalized === bookerEmail) return;
+      if (organizerEmail && normalized === organizerEmail) return;
+      if (guestMap.has(normalized)) return;
+      const name = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : null;
+      guestMap.set(normalized, { email: normalized, name });
+    };
+
+    for (let i = 0; i < attendees.length; i++) {
+      const row = attendees[i];
+      if (!row || typeof row !== 'object') continue;
+      const att = row as Record<string, unknown>;
+      // Index 0 is treated as booker; still run through addGuest which skips booker.
+      addGuest(att.email, att.name);
+    }
+
+    if (payload.responses && typeof payload.responses === 'object') {
+      const guestsField = (payload.responses as Record<string, unknown>).guests;
+      let guestValues: unknown[] = [];
+      if (Array.isArray(guestsField)) {
+        guestValues = guestsField;
+      } else if (guestsField && typeof guestsField === 'object') {
+        const value = (guestsField as Record<string, unknown>).value;
+        if (Array.isArray(value)) guestValues = value;
+        else if (typeof value === 'string') guestValues = [value];
+      }
+      for (const g of guestValues) {
+        if (typeof g === 'string') addGuest(g);
+        else if (g && typeof g === 'object') {
+          const obj = g as Record<string, unknown>;
+          addGuest(obj.email ?? obj.value, obj.name);
+        }
+      }
+    }
+
     return {
       triggerEvent,
-      email: email ? email.toLowerCase().trim() : null,
+      email: bookerEmail,
       startTime: typeof payload.startTime === 'string' ? payload.startTime : null,
       uid: typeof payload.uid === 'string' ? payload.uid : null,
       attendeeName,
@@ -865,6 +972,7 @@ export class OutreachService {
         (typeof payload.title === 'string' && payload.title) ||
         (typeof payload.eventTitle === 'string' && payload.eventTitle) ||
         null,
+      guests: Array.from(guestMap.values()),
     };
   }
 

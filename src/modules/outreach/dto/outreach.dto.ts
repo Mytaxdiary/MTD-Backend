@@ -5,6 +5,7 @@ import {
   IsEnum,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -232,6 +233,15 @@ export class CreateTouchpointDto {
   @IsUUID()
   @IsOptional()
   campaignId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Opaque external ids (e.g. Cal.com uid / guest emails)',
+    type: 'object',
+    additionalProperties: { type: 'string' },
+  })
+  @IsObject()
+  @IsOptional()
+  externalIdsJson?: Record<string, string>;
 }
 
 export class CreateTemplateDto {
