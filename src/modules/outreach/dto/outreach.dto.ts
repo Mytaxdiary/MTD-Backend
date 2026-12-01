@@ -9,6 +9,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -30,6 +31,12 @@ import {
   SequenceChannel,
   StepExecutor,
 } from '../outreach.enums';
+
+/**
+ * Hex UUID shape. Outreach seed IDs (e.g. aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1)
+ * are not always RFC version/variant compliant, so @IsUUID() rejects them.
+ */
+const OUTREACH_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 export class PaginationQueryDto {
   @ApiPropertyOptional({ default: 1 })
@@ -118,7 +125,7 @@ export class CreateContactDto {
   salutation?: string;
 
   @ApiPropertyOptional()
-  @IsUUID()
+  @Matches(OUTREACH_ID)
   @IsOptional()
   currentSequenceId?: string;
 }
@@ -158,7 +165,7 @@ export class UpdateContactDto {
   sendHeld?: boolean;
 
   @ApiPropertyOptional()
-  @IsUUID()
+  @Matches(OUTREACH_ID)
   @IsOptional()
   currentSequenceId?: string;
 
@@ -215,12 +222,12 @@ export class CreateTouchpointDto {
   responseCategory?: ResponseCategory;
 
   @ApiPropertyOptional()
-  @IsUUID()
+  @Matches(OUTREACH_ID)
   @IsOptional()
   templateId?: string;
 
   @ApiPropertyOptional()
-  @IsUUID()
+  @Matches(OUTREACH_ID)
   @IsOptional()
   sequenceId?: string;
 
@@ -335,7 +342,7 @@ export class CreateSequenceStepDto {
   stepNumber!: number;
 
   @ApiProperty()
-  @IsUUID()
+  @Matches(OUTREACH_ID)
   templateId!: string;
 
   @ApiPropertyOptional()
@@ -441,7 +448,7 @@ export class CreateCampaignDto {
   name!: string;
 
   @ApiProperty()
-  @IsUUID()
+  @Matches(OUTREACH_ID)
   sequenceId!: string;
 
   @ApiPropertyOptional()
@@ -458,6 +465,6 @@ export class CreateCampaignDto {
 
 export class AssignSequenceDto {
   @ApiProperty()
-  @IsUUID()
+  @Matches(OUTREACH_ID)
   sequenceId!: string;
 }
