@@ -457,9 +457,13 @@ export class OutreachService {
   }
 
   // ---- Tasks / today queue ----
+  /**
+   * Open tasks due through end of "today" in OUTREACH_QUEUE_TZ (default Europe/London),
+   * plus a 36h skew horizon so same-calendar-day demos still show when the server
+   * UTC date lags the operator (e.g. late evening UK / early morning PK).
+   */
   async todayQueue() {
-    const end = new Date();
-    end.setHours(23, 59, 59, 999);
+    const end = this.getTodayQueueCutoff();
     const items = await this.tasks.find({
       where: {
         status: TaskStatus.OPEN,
@@ -469,7 +473,48 @@ export class OutreachService {
       order: { priority: 'ASC', dueAt: 'ASC' },
       take: 200,
     });
-    return { items, asOf: new Date().toISOString() };
+    return {
+      items,
+      asOf: new Date().toISOString(),
+      cutoff: end.toISOString(),
+      timeZone: (process.env.OUTREACH_QUEUE_TZ || 'Europe/London').trim(),
+    };
+  }
+
+  private getTodayQueueCutoff(now = new Date()): Date {
+    const timeZone = (process.env.OUTREACH_QUEUE_TZ || 'Europe/London').trim();
+    const endToday = this.endOfDayInTimeZone(now, timeZone);
+    const skewHorizon = new Date(now.getTime() + 36 * 60 * 60 * 1000);
+    return endToday.getTime() >= skewHorizon.getTime() ? endToday : skewHorizon;
+  }
+
+  /** Last millisecond of the calendar date of `now` in `timeZone`, as a UTC Date. */
+  private endOfDayInTimeZone(now: Date, timeZone: string): Date {
+    const dateFmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const today = dateFmt.format(now); // YYYY-MM-DD
+
+    // Search a window around the UTC midnight of that civil date for the last
+    // instant that still formats as `today` in the target zone.
+    const utcMidnight = Date.parse(`${today}T00:00:00.000Z`);
+    let lo = utcMidnight - 14 * 60 * 60 * 1000;
+    let hi = utcMidnight + 36 * 60 * 60 * 1000;
+    let best = lo;
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (dateFmt.format(new Date(mid)) <= today) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    // Snap to end of that millisecond window (already an instant on `today`)
+    return new Date(best);
   }
 
   async updateTask(id: string, dto: UpdateTaskDto) {
