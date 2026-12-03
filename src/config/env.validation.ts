@@ -108,4 +108,7 @@ export const envValidationSchema = Joi.object({
 
   // Cal.com booking webhooks (optional until wired in Cal.com dashboard)
   CALCOM_WEBHOOK_SECRET: Joi.string().allow('').optional(),
+
+  // Optional: enables GET /health/load-test when set (header x-load-test-secret)
+  LOAD_TEST_SECRET: Joi.string().allow('').optional(),
 });

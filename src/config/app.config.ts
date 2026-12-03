@@ -7,4 +7,6 @@ export default registerAs('app', () => ({
   throttleTtl: parseInt(process.env.THROTTLE_TTL || '60', 10),
   throttleLimit: parseInt(process.env.THROTTLE_LIMIT || '100', 10),
   bcryptRounds: parseInt(process.env.BCRYPT_ROUNDS || '12', 10),
+  /** Optional secret for SkipThrottle load-test route (header x-load-test-secret). */
+  loadTestSecret: (process.env.LOAD_TEST_SECRET || '').trim(),
 }));
