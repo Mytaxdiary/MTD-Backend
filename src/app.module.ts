@@ -76,7 +76,7 @@ import stripeConfig from './config/stripe.config';
           {
             name: 'auth',
             ttl: 60_000,
-            limit: 10,
+            limit: 10000, // temporary for load test — revert to 10 after
           },
         ],
       }),
