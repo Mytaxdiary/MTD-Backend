@@ -58,6 +58,17 @@ export const envValidationSchema = Joi.object({
   MICROSOFT_TENANT: Joi.string().optional(),
   MICROSOFT_EMAIL_SCOPE: Joi.string().optional(),
 
+  // Firm Login with Google / Microsoft (OIDC) — separate from mailbox OAuth above
+  GOOGLE_LOGIN_CLIENT_ID: Joi.string().allow('').optional(),
+  GOOGLE_LOGIN_CLIENT_SECRET: Joi.string().allow('').optional(),
+  GOOGLE_LOGIN_REDIRECT_URI: Joi.string().uri().allow('').optional(),
+  GOOGLE_LOGIN_SCOPE: Joi.string().allow('').optional(),
+  MICROSOFT_LOGIN_CLIENT_ID: Joi.string().allow('').optional(),
+  MICROSOFT_LOGIN_CLIENT_SECRET: Joi.string().allow('').optional(),
+  MICROSOFT_LOGIN_REDIRECT_URI: Joi.string().uri().allow('').optional(),
+  MICROSOFT_LOGIN_TENANT: Joi.string().allow('').optional(),
+  MICROSOFT_LOGIN_SCOPE: Joi.string().allow('').optional(),
+
   // Auth — JWT (required: auth module is now active)
   JWT_SECRET: Joi.string().min(16).required(),
   JWT_EXPIRES_IN: Joi.string().default('15m'),
@@ -111,4 +122,8 @@ export const envValidationSchema = Joi.object({
 
   // Optional: enables GET /health/load-test when set (header x-load-test-secret)
   LOAD_TEST_SECRET: Joi.string().allow('').optional(),
+
+  // Cloudflare Turnstile — when set, email/password login+register require captchaToken
+  TURNSTILE_SECRET_KEY: Joi.string().allow('').optional(),
+  TURNSTILE_VERIFY_URL: Joi.string().uri().allow('').optional(),
 });

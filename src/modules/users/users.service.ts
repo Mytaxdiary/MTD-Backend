@@ -90,6 +90,7 @@ export class UsersService {
     permissions?: StaffPermissions | null;
     isEmailVerified?: boolean;
     isActive?: boolean;
+    hasPassword?: boolean;
   }): Promise<User> {
     const user = this.userRepo.create({
       firstName: data.firstName,
@@ -102,6 +103,7 @@ export class UsersService {
       permissions: data.permissions ?? OWNER_PERMISSIONS,
       isEmailVerified: data.isEmailVerified ?? false,
       isActive: data.isActive ?? true,
+      hasPassword: data.hasPassword ?? true,
     });
     return this.userRepo.save(user);
   }
@@ -119,7 +121,7 @@ export class UsersService {
   }
 
   async updatePassword(id: string, passwordHash: string): Promise<void> {
-    await this.userRepo.update(id, { passwordHash });
+    await this.userRepo.update(id, { passwordHash, hasPassword: true });
   }
 
   async markEmailVerified(id: string): Promise<void> {

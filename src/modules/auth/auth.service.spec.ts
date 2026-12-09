@@ -11,6 +11,7 @@ import { BillingService } from '../billing/billing.service';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { EmailVerificationToken } from './entities/email-verification-token.entity';
+import { TurnstileService } from './turnstile.service';
 import * as cryptoHelper from '../../common/helpers/crypto.helper';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -53,6 +54,7 @@ const mockUsersService = {
 const mockTenantsService = {
   create: jest.fn(),
   findById: jest.fn().mockResolvedValue({ id: 'tenant-1', isActive: true }),
+  isFirmProfileComplete: jest.fn().mockReturnValue(true),
 };
 
 const mockJwtService = {
@@ -128,6 +130,10 @@ describe('AuthService — login()', () => {
         { provide: JwtService, useValue: mockJwtService },
         { provide: ConfigService, useValue: mockConfigService },
         { provide: MailService, useValue: mockMailService },
+        {
+          provide: TurnstileService,
+          useValue: { assertValid: jest.fn().mockResolvedValue(undefined), isEnabled: () => false },
+        },
         { provide: getRepositoryToken(RefreshToken), useValue: mockRefreshTokenRepo },
         { provide: getRepositoryToken(PasswordResetToken), useValue: mockPasswordResetTokenRepo },
         {

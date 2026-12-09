@@ -36,7 +36,7 @@ export class TenantsController {
     const tenantId = this.getTenantId(req);
     const tenant = await this.tenantsService.findById(tenantId);
     if (!tenant) throw new NotFoundException('Tenant not found');
-    return tenant;
+    return this.tenantsService.toFirmDetailsDto(tenant);
   }
 
   @Patch('me')

@@ -42,6 +42,7 @@ import {
   type AuthTokenAudience,
   type StaffPermissions,
 } from '../users/permissions';
+import { TurnstileService } from './turnstile.service';
 
 const RESET_TOKEN_EXPIRY_HOURS = 1;
 const VERIFY_TOKEN_EXPIRY_HOURS = 24;
@@ -57,6 +58,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly mailService: MailService,
+    private readonly turnstileService: TurnstileService,
     @InjectRepository(RefreshToken)
     private readonly refreshTokenRepo: Repository<RefreshToken>,
     @InjectRepository(PasswordResetToken)
@@ -68,6 +70,8 @@ export class AuthService {
   // ── Register ────────────────────────────────────────────────────────────
 
   async register(dto: RegisterDto): Promise<AuthResponse> {
+    await this.turnstileService.assertValid(dto.captchaToken);
+
     const email = dto.email.toLowerCase();
     const exists = await this.usersService.emailExists(email);
     if (exists) {
@@ -124,6 +128,8 @@ export class AuthService {
   // ── Login ────────────────────────────────────────────────────────────────
 
   async login(dto: LoginDto): Promise<AuthResponse> {
+    await this.turnstileService.assertValid(dto.captchaToken);
+
     const user = await this.usersService.findByEmail(dto.email.toLowerCase());
 
     // Generic message — never reveal whether the email exists
@@ -189,6 +195,8 @@ export class AuthService {
    * Rejects firm owner/staff — they must use POST /auth/login.
    */
   async adminLogin(dto: LoginDto): Promise<AuthResponse> {
+    await this.turnstileService.assertValid(dto.captchaToken);
+
     const user = await this.usersService.findByEmail(dto.email.toLowerCase());
 
     const invalidCredentials = new UnauthorizedException('Invalid credentials');
@@ -357,7 +365,9 @@ export class AuthService {
 
   // ── Forgot password ──────────────────────────────────────────────────────
 
-  async forgotPassword(email: string): Promise<void> {
+  async forgotPassword(email: string, captchaToken?: string): Promise<void> {
+    await this.turnstileService.assertValid(captchaToken);
+
     const user = await this.usersService.findByEmail(email.toLowerCase());
 
     // Always return silently — prevents user enumeration attacks
@@ -610,6 +620,9 @@ export class AuthService {
     const permissions =
       role === 'admin' ? EMPTY_PERMISSIONS : normalizePermissions(user.permissions, role);
     const trialEndsAt = tenant?.trialEndsAt ? new Date(tenant.trialEndsAt).toISOString() : null;
+    // Owners who signed up via Google (or never finished firm profile) see a banner.
+    const needsFirmDetails =
+      role === 'owner' && tenant ? !this.tenantsService.isFirmProfileComplete(tenant) : false;
     return {
       id: user.id,
       name: `${user.firstName} ${user.lastName}`,
@@ -624,6 +637,7 @@ export class AuthService {
       permissions,
       billingStatus: tenant?.billingStatus ?? null,
       trialEndsAt,
+      needsFirmDetails,
     };
   }
 

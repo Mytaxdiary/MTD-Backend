@@ -34,6 +34,8 @@ import { OutreachModule } from './modules/outreach/outreach.module';
 import hmrcConfig from './config/hmrc.config';
 import emailConfig from './config/email.config';
 import stripeConfig from './config/stripe.config';
+import socialAuthConfig from './config/social-auth.config';
+import turnstileConfig from './config/turnstile.config';
 
 @Module({
   imports: [
@@ -48,6 +50,8 @@ import stripeConfig from './config/stripe.config';
         hmrcConfig,
         emailConfig,
         stripeConfig,
+        socialAuthConfig,
+        turnstileConfig,
       ],
       validationSchema: envValidationSchema,
       validationOptions: {

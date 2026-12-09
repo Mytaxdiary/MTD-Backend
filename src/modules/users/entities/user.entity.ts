@@ -26,6 +26,13 @@ export class User extends BaseEntity {
   @Column({ name: 'password_hash', type: 'varchar', length: 255 })
   passwordHash: string;
 
+  /**
+   * False for Google/Microsoft-only signups (random hash, user never chose a password).
+   * Used to block unlinking the last social login method.
+   */
+  @Column({ name: 'has_password', type: 'boolean', default: true })
+  hasPassword: boolean;
+
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean;
 

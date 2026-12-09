@@ -24,6 +24,11 @@ export interface AuthUserResponse {
   billingStatus?: string | null;
   /** ISO timestamp when free trial ends — only set while on trial. */
   trialEndsAt?: string | null;
+  /**
+   * Owner-only: firm contact/address (or placeholder Google firm name) still incomplete.
+   * Used to show a complete-firm-details banner in the firm app.
+   */
+  needsFirmDetails?: boolean;
 }
 
 export interface AuthResponse {

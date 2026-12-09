@@ -6,6 +6,18 @@ import { NotificationPreferences } from './entities/notification-preferences.ent
 import { UpdateTenantDto } from './dto/update-tenant.dto';
 import { UpdateNotificationPreferencesDto } from '../users/dto/update-notification-preferences.dto';
 import { UsersService } from '../users/users.service';
+import { isFirmDetailsComplete, needsFirmDetails } from './firm-details-complete.util';
+
+export type FirmDetailsDto = {
+  id: string;
+  firmName: string;
+  contactName?: string;
+  contactEmail?: string;
+  phone?: string;
+  address?: string;
+  postcode?: string;
+  needsFirmDetails: boolean;
+};
 
 @Injectable()
 export class TenantsService {
@@ -35,7 +47,24 @@ export class TenantsService {
     return this.tenantRepo.findOne({ where: { id } });
   }
 
-  async update(id: string, dto: UpdateTenantDto): Promise<Tenant> {
+  isFirmProfileComplete(tenant: Tenant): boolean {
+    return isFirmDetailsComplete(tenant);
+  }
+
+  toFirmDetailsDto(tenant: Tenant): FirmDetailsDto {
+    return {
+      id: tenant.id,
+      firmName: tenant.firmName,
+      contactName: tenant.contactName,
+      contactEmail: tenant.contactEmail,
+      phone: tenant.phone,
+      address: tenant.address,
+      postcode: tenant.postcode,
+      needsFirmDetails: needsFirmDetails(tenant),
+    };
+  }
+
+  async update(id: string, dto: UpdateTenantDto): Promise<FirmDetailsDto> {
     const tenant = await this.tenantRepo.findOne({ where: { id } });
     if (!tenant) throw new NotFoundException('Tenant not found');
     Object.assign(tenant, dto);
@@ -43,7 +72,7 @@ export class TenantsService {
     if (dto.firmName !== undefined) {
       await this.usersService.syncFirmNameForTenant(id, saved.firmName);
     }
-    return saved;
+    return this.toFirmDetailsDto(saved);
   }
 
   /** Returns notification preferences for a tenant, creating defaults on first call. */

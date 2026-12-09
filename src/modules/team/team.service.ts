@@ -187,12 +187,42 @@ export class TeamService {
 
   async acceptInvite(rawToken: string, password: string): Promise<User> {
     const invite = await this.findValidPendingInvite(rawToken);
+    return this.createStaffFromInvite(invite, password, true);
+  }
+
+  /**
+   * Accept a pending staff invite by email (Login with Google / Microsoft).
+   * Returns null if no valid pending invite exists for that email.
+   */
+  async acceptPendingInviteByEmail(email: string): Promise<User | null> {
+    const normalized = email.toLowerCase().trim();
+    const invite = await this.inviteRepo.findOne({
+      where: { email: normalized, acceptedAt: IsNull(), revokedAt: IsNull() },
+      order: { createdAt: 'DESC' },
+    });
+    if (!invite || invite.expiresAt < new Date()) {
+      return null;
+    }
+    // Random password — staff can set/reset later; Google is the login method.
+    const randomPassword = crypto.randomBytes(32).toString('hex');
+    return this.createStaffFromInvite(invite, randomPassword, false);
+  }
+
+  private async createStaffFromInvite(
+    invite: StaffInvite,
+    password: string,
+    hasPassword: boolean,
+  ): Promise<User> {
     const exists = await this.usersService.emailExists(invite.email);
     if (exists) {
       throw new ConflictException('An account with this email already exists.');
     }
 
     const tenant = await this.tenantRepo.findOne({ where: { id: invite.tenantId } });
+    if (!tenant || !tenant.isActive) {
+      throw new BadRequestException('This firm is not available. Please contact your firm admin.');
+    }
+
     const staffRole = await this.usersService.findOrCreateStaffRole();
     const passwordHash = await hashPassword(password);
     const permissions = normalizePermissions(invite.permissions, 'staff');
@@ -200,14 +230,15 @@ export class TeamService {
     const user = await this.usersService.create({
       firstName: invite.firstName,
       lastName: invite.lastName,
-      firmName: tenant?.firmName ?? 'Firm',
+      firmName: tenant.firmName ?? 'Firm',
       email: invite.email,
       passwordHash,
       role: staffRole,
       tenantId: invite.tenantId,
       permissions,
+      isEmailVerified: true,
+      hasPassword,
     });
-    await this.usersService.markEmailVerified(user.id);
 
     invite.acceptedAt = new Date();
     invite.acceptedUserId = user.id;

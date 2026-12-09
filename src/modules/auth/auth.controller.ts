@@ -26,7 +26,6 @@ import {
   ApiQuery,
 } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
-import { parseDurationToMs } from '../../common/helpers/duration.helper';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -42,13 +41,16 @@ import type { RequestUser } from './strategies/jwt.strategy';
 import { TeamService } from '../team/team.service';
 import { AcceptStaffInviteDto } from '../team/dto/team.dto';
 import { AuthAudience } from '../../common/decorators/auth-audience.decorator';
+import {
+  ACCESS_COOKIE,
+  REFRESH_COOKIE,
+  clearAuthCookies,
+  setAuthCookies,
+} from './auth-cookies.helper';
 
 interface AuthRequest extends ExpressRequest {
   user: RequestUser;
 }
-
-const ACCESS_COOKIE = 'mtd_at';
-const REFRESH_COOKIE = 'mtd_rt';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -68,7 +70,7 @@ export class AuthController {
   @ApiConflictResponse({ description: 'Email address is already registered' })
   async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: Response) {
     const result = await this.authService.register(dto);
-    this.setAuthCookies(res, result.accessToken, result.refreshToken);
+    setAuthCookies(res, this.configService, result.accessToken, result.refreshToken);
     return result;
   }
 
@@ -84,7 +86,7 @@ export class AuthController {
     const result = await this.authService.login(dto);
     // Only set cookies when full tokens were issued (no MFA challenge pending)
     if (!result.requiresMfa) {
-      this.setAuthCookies(res, result.accessToken, result.refreshToken);
+      setAuthCookies(res, this.configService, result.accessToken, result.refreshToken);
     }
     return result;
   }
@@ -103,7 +105,7 @@ export class AuthController {
   async adminLogin(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
     const result = await this.authService.adminLogin(dto);
     if (!result.requiresMfa) {
-      this.setAuthCookies(res, result.accessToken, result.refreshToken);
+      setAuthCookies(res, this.configService, result.accessToken, result.refreshToken);
     }
     return result;
   }
@@ -149,7 +151,7 @@ export class AuthController {
   })
   async mfaVerify(@Body() dto: VerifyMfaDto, @Res({ passthrough: true }) res: Response) {
     const result = await this.authService.verifyMfaChallenge(dto.mfaToken, dto.code);
-    this.setAuthCookies(res, result.accessToken, result.refreshToken);
+    setAuthCookies(res, this.configService, result.accessToken, result.refreshToken);
     return result;
   }
 
@@ -165,7 +167,7 @@ export class AuthController {
   })
   @ApiOkResponse({ description: 'Reset email sent if the address is registered' })
   async forgotPassword(@Body() dto: ForgotPasswordDto) {
-    await this.authService.forgotPassword(dto.email);
+    await this.authService.forgotPassword(dto.email, dto.captchaToken);
     return { message: 'If this email is registered, a reset link has been sent.' };
   }
 
@@ -219,7 +221,7 @@ export class AuthController {
       cookies?.[REFRESH_COOKIE],
     );
     if (result.refreshed && result.accessToken && result.refreshToken) {
-      this.setAuthCookies(res, result.accessToken, result.refreshToken);
+      setAuthCookies(res, this.configService, result.accessToken, result.refreshToken);
     }
     return {
       user: result.user,
@@ -243,7 +245,7 @@ export class AuthController {
       throw new UnauthorizedException('No refresh token');
     }
     const result = await this.authService.refreshTokens(rawRefreshToken);
-    this.setAuthCookies(res, result.accessToken, result.refreshToken);
+    setAuthCookies(res, this.configService, result.accessToken, result.refreshToken);
     return result;
   }
 
@@ -263,7 +265,7 @@ export class AuthController {
   ) {
     const cookieRefreshToken = (req.cookies as Record<string, string>)?.[REFRESH_COOKIE];
     await this.authService.logout(req.user.userId, cookieRefreshToken ?? dto.refreshToken);
-    this.clearAuthCookies(res);
+    clearAuthCookies(res);
     return { message: 'Logged out successfully.' };
   }
 
@@ -296,37 +298,7 @@ export class AuthController {
   ) {
     const user = await this.teamService.acceptInvite(dto.token, dto.password);
     const result = await this.authService.issueSession(user, false);
-    this.setAuthCookies(res, result.accessToken, result.refreshToken);
+    setAuthCookies(res, this.configService, result.accessToken, result.refreshToken);
     return result;
-  }
-
-  // ── Private helpers ───────────────────────────────────────────────────────
-
-  private setAuthCookies(res: Response, accessToken: string, refreshToken: string): void {
-    const isProd = this.configService.get<string>('app.env') === 'production';
-    const accessMaxAge = parseDurationToMs(
-      this.configService.get<string>('auth.jwtExpiresIn') ?? '15m',
-      900_000,
-    );
-    const refreshMaxAge = parseDurationToMs(
-      this.configService.get<string>('auth.refreshTokenExpiresIn') ?? '7d',
-      604_800_000,
-    );
-
-    const cookieOptions = {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: isProd ? ('none' as const) : ('lax' as const),
-      path: '/',
-    };
-
-    res.cookie(ACCESS_COOKIE, accessToken, { ...cookieOptions, maxAge: accessMaxAge });
-    res.cookie(REFRESH_COOKIE, refreshToken, { ...cookieOptions, maxAge: refreshMaxAge });
-  }
-
-  private clearAuthCookies(res: Response): void {
-    const opts = { httpOnly: true, path: '/' };
-    res.clearCookie(ACCESS_COOKIE, opts);
-    res.clearCookie(REFRESH_COOKIE, opts);
   }
 }

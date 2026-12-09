@@ -1,5 +1,5 @@
-import { IsEmail, IsString } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { IsEmail, IsOptional, IsString } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class LoginDto {
   @ApiProperty({ example: 'jane@walkerco.co.uk' })
@@ -9,4 +9,11 @@ export class LoginDto {
   @ApiProperty({ example: '••••••••' })
   @IsString()
   password: string;
+
+  @ApiPropertyOptional({
+    description: 'Cloudflare Turnstile token (required when CAPTCHA is enabled)',
+  })
+  @IsOptional()
+  @IsString()
+  captchaToken?: string;
 }
