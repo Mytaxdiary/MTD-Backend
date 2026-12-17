@@ -126,4 +126,14 @@ export const envValidationSchema = Joi.object({
   // Cloudflare Turnstile — when set, email/password login+register require captchaToken
   TURNSTILE_SECRET_KEY: Joi.string().allow('').optional(),
   TURNSTILE_VERIFY_URL: Joi.string().uri().allow('').optional(),
+
+  // Hetzner Object Storage (S3) — empty = local uploads/ disk fallback
+  S3_ENDPOINT: Joi.string().uri().allow('').optional(),
+  S3_REGION: Joi.string().allow('').optional(),
+  S3_BUCKET: Joi.string().allow('').optional(),
+  S3_ACCESS_KEY: Joi.string().allow('').optional(),
+  S3_SECRET_KEY: Joi.string().allow('').optional(),
+  S3_ACCESS_KEY_ID: Joi.string().allow('').optional(),
+  S3_SECRET_ACCESS_KEY: Joi.string().allow('').optional(),
+  S3_FORCE_PATH_STYLE: Joi.string().valid('true', 'false').optional(),
 });

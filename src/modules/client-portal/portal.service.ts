@@ -10,8 +10,6 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, IsNull, In } from 'typeorm';
 import * as crypto from 'crypto';
-import * as fs from 'fs';
-import * as path from 'path';
 import { authenticator } from 'otplib';
 import { ClientUser } from './entities/client-user.entity';
 import { PortalMessage } from './entities/portal-message.entity';
@@ -21,6 +19,7 @@ import { Tenant } from '../tenants/entities/tenant.entity';
 import { HmrcService } from '../hmrc/hmrc.service';
 import { HmrcApiClient } from '../hmrc/hmrc-api.client';
 import { MailService } from '../mail/mail.service';
+import { FileStorageService } from '../storage/file-storage.service';
 import { hashPassword, comparePassword } from '../../common/helpers/crypto.helper';
 import { decrypt, encrypt, isEncrypted } from '../hmrc/crypto.util';
 import type { PortalJwtPayload } from './strategies/portal-jwt.strategy';
@@ -36,7 +35,6 @@ import type {
 import { defaultAccountsDateRange } from '../clients/dto/get-balance-and-transactions-query.dto';
 import type { HmrcFraudRequestContext } from '../hmrc/fraud-prevention.types';
 
-const UPLOAD_BASE_DIR = path.join(process.cwd(), 'uploads', 'portal-files');
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
@@ -100,6 +98,7 @@ export class PortalService {
     private readonly hmrcApiClient: HmrcApiClient,
     private readonly mailService: MailService,
     private readonly appNotificationsService: AppNotificationsService,
+    private readonly fileStorage: FileStorageService,
   ) {}
 
   // ── Invite / Setup ─────────────────────────────────────────────────────────
@@ -764,13 +763,12 @@ export class PortalService {
     const client = await this.clientRepo.findOne({ where: { id: clientId, tenantId } });
     if (!client) throw new NotFoundException('Client not found');
 
-    // Persist to disk
-    const dir = path.join(UPLOAD_BASE_DIR, clientId);
-    fs.mkdirSync(dir, { recursive: true });
-    const ext = path.extname(file.originalname) || '';
-    const stored = `${crypto.randomUUID()}${ext}`;
-    const storagePath = path.join(dir, stored);
-    fs.writeFileSync(storagePath, file.buffer);
+    const storagePath = this.fileStorage.buildPortalObjectKey(
+      tenantId,
+      clientId,
+      file.originalname,
+    );
+    await this.fileStorage.put(storagePath, file.buffer, file.mimetype);
 
     const record = this.portalFileRepo.create({
       tenantId,
@@ -843,6 +841,13 @@ export class PortalService {
     const f = await this.portalFileRepo.findOne({ where: { id: fileId, tenantId, clientId } });
     if (!f) throw new NotFoundException('File not found');
     return f;
+  }
+
+  /** Load file bytes from Object Storage or local disk (incl. legacy absolute paths). */
+  async getFileBuffer(record: PortalFile): Promise<Buffer> {
+    const buf = await this.fileStorage.getBuffer(record.storagePath);
+    if (!buf) throw new NotFoundException('File not found in storage');
+    return buf;
   }
 
   async countUnseenFiles(tenantId: string, clientId: string): Promise<number> {

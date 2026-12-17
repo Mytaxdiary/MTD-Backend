@@ -2,13 +2,21 @@ import {
   Controller,
   Get,
   Patch,
+  Post,
+  Delete,
   Body,
   UseGuards,
   Request,
   NotFoundException,
+  BadRequestException,
+  Res,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { Request as ExpressRequest } from 'express';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Request as ExpressRequest, Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
@@ -43,6 +51,48 @@ export class TenantsController {
   @ApiOperation({ summary: 'Update current firm details' })
   async updateMyTenant(@Request() req: ExpressRequest, @Body() dto: UpdateTenantDto) {
     return this.tenantsService.update(this.getTenantId(req), dto);
+  }
+
+  @Post('me/logo')
+  @ApiOperation({
+    summary: 'Upload firm logo / profile image (stored in Object Storage when configured)',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 2 * 1024 * 1024 },
+    }),
+  )
+  async uploadLogo(
+    @Request() req: ExpressRequest,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    if (!file) throw new BadRequestException('No image file provided.');
+    return this.tenantsService.uploadLogo(this.getTenantId(req), file);
+  }
+
+  @Get('me/logo')
+  @ApiOperation({ summary: 'Download current firm logo image' })
+  async downloadLogo(@Request() req: ExpressRequest, @Res() res: Response) {
+    const { buffer, mimeType, fileName } = await this.tenantsService.getLogoBuffer(
+      this.getTenantId(req),
+    );
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
+    return res.send(buffer);
+  }
+
+  @Delete('me/logo')
+  @ApiOperation({ summary: 'Remove firm logo' })
+  async deleteLogo(@Request() req: ExpressRequest) {
+    return this.tenantsService.deleteLogo(this.getTenantId(req));
   }
 
   @Get('me/notifications')

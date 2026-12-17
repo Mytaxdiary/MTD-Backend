@@ -17,7 +17,6 @@ import {
   HttpCode,
 } from '@nestjs/common';
 import type { Response as ExpressResponse } from 'express';
-import * as fs from 'fs';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request as ExpressRequest } from 'express';
@@ -709,10 +708,17 @@ export class ClientsController {
   ) {
     const { tenantId } = req.user as RequestUser;
     const record = await this.portalService.getFileRecordForAgent(tenantId, id, fileId);
-    if (!fs.existsSync(record.storagePath)) {
-      return res.status(404).json({ message: 'File not found on disk' });
+    try {
+      const buffer = await this.portalService.getFileBuffer(record);
+      res.setHeader('Content-Type', record.mimeType || 'application/octet-stream');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${record.originalName.replace(/"/g, '')}"`,
+      );
+      return res.send(buffer);
+    } catch {
+      return res.status(404).json({ message: 'File not found in storage' });
     }
-    res.download(record.storagePath, record.originalName);
   }
 
   // ── Client Notes ─────────────────────────────────────────────────────────────

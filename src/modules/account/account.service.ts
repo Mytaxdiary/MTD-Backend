@@ -1,6 +1,4 @@
 import archiver from 'archiver';
-import * as fs from 'fs';
-import * as path from 'path';
 import {
   Injectable,
   UnauthorizedException,
@@ -29,10 +27,10 @@ import { ClientUser } from '../client-portal/entities/client-user.entity';
 import { HmrcConnection } from '../hmrc/entities/hmrc-connection.entity';
 import { DeletionRequest } from './entities/deletion-request.entity';
 import { MailService } from '../mail/mail.service';
+import { FileStorageService } from '../storage/file-storage.service';
 import { comparePassword } from '../../common/helpers/crypto.helper';
 import { decrypt, isEncrypted } from '../hmrc/crypto.util';
 
-const PORTAL_FILES_BASE = path.join(process.cwd(), 'uploads', 'portal-files');
 const GRACE_DAYS = 7;
 
 @Injectable()
@@ -70,6 +68,7 @@ export class AccountService {
     private readonly deletionRequestRepo: Repository<DeletionRequest>,
     private readonly mailService: MailService,
     private readonly configService: ConfigService,
+    private readonly fileStorage: FileStorageService,
   ) {}
 
   async generateExport(userId: string, password: string, res: Response): Promise<void> {
@@ -147,10 +146,11 @@ export class AccountService {
     archive.append(JSON.stringify(chaseLogs, null, 2), { name: 'chase-logs.json' });
     archive.append(JSON.stringify(portalMessages, null, 2), { name: 'portal-messages.json' });
 
-    // Include uploaded portal files
+    // Include uploaded portal files (Object Storage or local disk)
     for (const file of portalFiles) {
-      if (fs.existsSync(file.storagePath)) {
-        archive.file(file.storagePath, {
+      const buffer = await this.fileStorage.getBuffer(file.storagePath);
+      if (buffer) {
+        archive.append(buffer, {
           name: `portal-files/${file.clientId}/${file.originalName}`,
         });
       }
@@ -317,10 +317,9 @@ export class AccountService {
       );
     });
 
-    // Delete portal files from disk
+    // Delete portal files from Object Storage / local disk
     for (const clientId of clientIds) {
-      const dir = path.join(PORTAL_FILES_BASE, clientId);
-      if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+      await this.fileStorage.deleteClientPortalFiles(tenantId, clientId);
     }
   }
 

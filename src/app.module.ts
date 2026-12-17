@@ -36,6 +36,8 @@ import emailConfig from './config/email.config';
 import stripeConfig from './config/stripe.config';
 import socialAuthConfig from './config/social-auth.config';
 import turnstileConfig from './config/turnstile.config';
+import storageConfig from './config/storage.config';
+import { StorageModule } from './modules/storage/storage.module';
 
 @Module({
   imports: [
@@ -52,6 +54,7 @@ import turnstileConfig from './config/turnstile.config';
         stripeConfig,
         socialAuthConfig,
         turnstileConfig,
+        storageConfig,
       ],
       validationSchema: envValidationSchema,
       validationOptions: {
@@ -89,6 +92,7 @@ import turnstileConfig from './config/turnstile.config';
     // Cron jobs — required before any module that uses @Cron()
     ScheduleModule.forRoot(),
 
+    StorageModule,
     ErrorLogsModule,
     HealthModule,
     AuthModule,

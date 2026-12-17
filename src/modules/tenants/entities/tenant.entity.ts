@@ -26,6 +26,13 @@ export class Tenant extends BaseEntity {
   @Column({ name: 'postcode', type: 'varchar', length: 20, nullable: true })
   postcode?: string;
 
+  /** Object Storage / local key for firm logo (Settings upload). */
+  @Column({ name: 'logo_storage_path', type: 'varchar', length: 1000, nullable: true })
+  logoStoragePath?: string | null;
+
+  @Column({ name: 'logo_mime_type', type: 'varchar', length: 100, nullable: true })
+  logoMimeType?: string | null;
+
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean;
 

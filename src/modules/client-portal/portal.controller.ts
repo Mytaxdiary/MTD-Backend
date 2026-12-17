@@ -16,7 +16,6 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request as ExpressRequest, Response } from 'express';
-import * as fs from 'fs';
 import * as path from 'path';
 import { PortalJwtGuard } from './guards/portal-jwt.guard';
 import { PortalService } from './portal.service';
@@ -190,9 +189,16 @@ export class PortalController {
   ) {
     const { clientId } = this.user(req);
     const record = await this.portalService.getFileRecord(clientId, id);
-    if (!fs.existsSync(record.storagePath)) {
-      return res.status(404).json({ message: 'File not found on disk' });
+    try {
+      const buffer = await this.portalService.getFileBuffer(record);
+      res.setHeader('Content-Type', record.mimeType || 'application/octet-stream');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${record.originalName.replace(/"/g, '')}"`,
+      );
+      return res.send(buffer);
+    } catch {
+      return res.status(404).json({ message: 'File not found in storage' });
     }
-    res.download(record.storagePath, record.originalName);
   }
 }

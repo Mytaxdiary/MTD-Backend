@@ -1,5 +1,3 @@
-import * as fs from 'fs';
-import * as path from 'path';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
@@ -16,6 +14,7 @@ import { ClientUser } from '../client-portal/entities/client-user.entity';
 import { PortalMessage } from '../client-portal/entities/portal-message.entity';
 import { PortalFile } from '../client-portal/entities/portal-file.entity';
 import { ClientNote } from '../clients/entities/client-note.entity';
+import { FileStorageService } from '../storage/file-storage.service';
 import {
   EMPTY_PERMISSIONS,
   OWNER_PERMISSIONS,
@@ -26,13 +25,13 @@ import {
 
 const OWNER_ROLE = 'owner';
 const STAFF_ROLE = 'staff';
-const PORTAL_FILES_BASE = path.join(process.cwd(), 'uploads', 'portal-files');
 
 @Injectable()
 export class UsersService {
   constructor(
     @InjectDataSource()
     private readonly dataSource: DataSource,
+    private readonly fileStorage: FileStorageService,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
     @InjectRepository(Role)
@@ -151,7 +150,7 @@ export class UsersService {
    *   - HMRC connection
    *   - App notifications
    *   - Notification preferences
-   *   - Physical portal file uploads on disk
+   *   - Physical portal file uploads (Object Storage / local disk)
    *
    * The user account and tenant row are preserved so the user can still log in.
    */
@@ -191,13 +190,10 @@ export class UsersService {
       await manager.delete(NotificationPreferences, { tenantId });
     });
 
-    // Delete uploaded portal files from disk after transaction succeeds
+    // Delete uploaded portal files from Object Storage / local disk
     if (clientIds.length > 0) {
       for (const clientId of clientIds) {
-        const dir = path.join(PORTAL_FILES_BASE, clientId);
-        if (fs.existsSync(dir)) {
-          fs.rmSync(dir, { recursive: true, force: true });
-        }
+        await this.fileStorage.deleteClientPortalFiles(tenantId, clientId);
       }
     }
   }

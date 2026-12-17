@@ -1,8 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, DataSource, In, Repository } from 'typeorm';
-import * as fs from 'fs';
-import * as path from 'path';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import { User } from '../users/entities/user.entity';
 import { Enquiry, type EnquiryStatus } from '../enquiries/entities/enquiry.entity';
@@ -11,13 +9,12 @@ import { HmrcConnection } from '../hmrc/entities/hmrc-connection.entity';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { resolveFirmRole } from '../users/permissions';
 import { emailDomain } from '../billing/email-domain.util';
+import { FileStorageService } from '../storage/file-storage.service';
 import {
   AdminAuditLog,
   type AdminAuditAction,
   type AdminAuditTargetType,
 } from './entities/admin-audit-log.entity';
-
-const PORTAL_FILES_BASE = path.join(process.cwd(), 'uploads', 'portal-files');
 
 export interface AdminActor {
   userId: string;
@@ -161,6 +158,7 @@ export class AdminService {
     @InjectRepository(AdminAuditLog)
     private readonly auditLogRepo: Repository<AdminAuditLog>,
     private readonly dataSource: DataSource,
+    private readonly fileStorage: FileStorageService,
   ) {}
 
   async getOverview(): Promise<AdminOverviewStats> {
@@ -715,13 +713,10 @@ export class AdminService {
     });
 
     for (const clientId of clientIds) {
-      const dir = path.join(PORTAL_FILES_BASE, clientId);
-      if (fs.existsSync(dir)) {
-        try {
-          fs.rmSync(dir, { recursive: true, force: true });
-        } catch (err) {
-          this.logger.warn(`Could not remove portal files for ${clientId}: ${String(err)}`);
-        }
+      try {
+        await this.fileStorage.deleteClientPortalFiles(tenantId, clientId);
+      } catch (err) {
+        this.logger.warn(`Could not remove portal files for ${clientId}: ${String(err)}`);
       }
     }
 
