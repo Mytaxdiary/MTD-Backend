@@ -270,18 +270,22 @@ export class SocialAuthController {
     if (result.kind === 'session') {
       setAuthCookies(res, this.configService, result.accessToken, result.refreshToken);
       clearMfaChallengeCookie(res);
+      const params: Record<string, string> = { social: 'ok' };
+      if (result.isNewOwnerSignup) params.social_signup = '1';
       res.redirect(
         302,
-        this.socialAuthService.frontendRedirectUrl('/auth/social-callback', { social: 'ok' }),
+        this.socialAuthService.frontendRedirectUrl('/auth/social-callback', params),
       );
       return;
     }
 
     if (result.kind === 'mfa') {
       setMfaChallengeCookie(res, this.configService, result.mfaToken);
+      const params: Record<string, string> = { social: 'mfa' };
+      if (result.isNewOwnerSignup) params.social_signup = '1';
       res.redirect(
         302,
-        this.socialAuthService.frontendRedirectUrl('/auth/social-callback', { social: 'mfa' }),
+        this.socialAuthService.frontendRedirectUrl('/auth/social-callback', params),
       );
       return;
     }

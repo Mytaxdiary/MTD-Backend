@@ -80,7 +80,7 @@ import turnstileConfig from './config/turnstile.config';
           {
             name: 'auth',
             ttl: 60_000,
-            limit: 10000, // temporary for load test — revert to 10 after
+            limit: 10,
           },
         ],
       }),

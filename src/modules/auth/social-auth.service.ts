@@ -31,8 +31,20 @@ const GOOGLE_ISSUER = 'https://accounts.google.com';
 const OAUTH_TTL_MS = 10 * 60_000;
 
 export type SocialCallbackResult =
-  | { kind: 'session'; accessToken: string; refreshToken: string; returnPath: string }
-  | { kind: 'mfa'; mfaToken: string; returnPath: string }
+  | {
+      kind: 'session';
+      accessToken: string;
+      refreshToken: string;
+      returnPath: string;
+      /** True only when a new firm owner was created in this OAuth callback. */
+      isNewOwnerSignup?: boolean;
+    }
+  | {
+      kind: 'mfa';
+      mfaToken: string;
+      returnPath: string;
+      isNewOwnerSignup?: boolean;
+    }
   | { kind: 'linked'; returnPath: string }
   | { kind: 'error'; code: string; returnPath: string };
 
@@ -391,7 +403,9 @@ export class SocialAuthService {
       if (!linkedUser) {
         return { kind: 'error', code: 'inactive', returnPath: '/login' };
       }
-      return this.finishFirmSession(linkedUser, identity, input.returnPath, existingLink.id);
+      return this.finishFirmSession(linkedUser, identity, input.returnPath, {
+        existingLinkId: existingLink.id,
+      });
     }
 
     if (!identity.emailVerified) {
@@ -424,7 +438,7 @@ export class SocialAuthService {
     if (linkError) {
       return { kind: 'error', code: linkError, returnPath: '/login' };
     }
-    return this.finishFirmSession(owner, identity, input.returnPath);
+    return this.finishFirmSession(owner, identity, input.returnPath, { isNewOwnerSignup: true });
   }
 
   private async createOwnerFromSocial(identity: SocialIdentity): Promise<User> {
@@ -477,7 +491,7 @@ export class SocialAuthService {
     user: User,
     identity: SocialIdentity,
     returnPath: string,
-    existingLinkId?: string,
+    opts?: { existingLinkId?: string; isNewOwnerSignup?: boolean },
   ): Promise<SocialCallbackResult> {
     if (!user.isActive) {
       return { kind: 'error', code: 'inactive', returnPath: '/login' };
@@ -500,6 +514,7 @@ export class SocialAuthService {
       ...(identity.provider === 'microsoft' ? { microsoftTid: identity.microsoftTid ?? null } : {}),
     };
 
+    const existingLinkId = opts?.existingLinkId;
     if (existingLinkId) {
       await this.socialAccountRepo.update(existingLinkId, linkPatch);
     } else {
@@ -518,7 +533,12 @@ export class SocialAuthService {
         { sub: user.id, email: user.email, tenantId: user.tenantId ?? '', type: 'mfa_challenge' },
         { expiresIn: '5m' },
       );
-      return { kind: 'mfa', mfaToken, returnPath: '/mfa' };
+      return {
+        kind: 'mfa',
+        mfaToken,
+        returnPath: '/mfa',
+        isNewOwnerSignup: opts?.isNewOwnerSignup === true,
+      };
     }
 
     const session = await this.authService.issueSession(user, false);
@@ -531,6 +551,7 @@ export class SocialAuthService {
       accessToken: session.accessToken,
       refreshToken: session.refreshToken,
       returnPath: safeReturn,
+      isNewOwnerSignup: opts?.isNewOwnerSignup === true,
     };
   }
 

@@ -1,15 +1,26 @@
 import {
   Controller,
+  ForbiddenException,
   Get,
   Headers,
   Query,
   ServiceUnavailableException,
   UnauthorizedException,
+  UseGuards,
 } from '@nestjs/common';
-import { ApiHeader, ApiOperation, ApiTags, ApiOkResponse, ApiQuery } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiHeader,
+  ApiOperation,
+  ApiTags,
+  ApiOkResponse,
+  ApiQuery,
+} from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { ConfigService } from '@nestjs/config';
 import { createHash, timingSafeEqual } from 'crypto';
+import { AuthAudience } from '../../common/decorators/auth-audience.decorator';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { HealthService } from './health.service';
 import { MailService } from '../mail/mail.service';
 
@@ -81,15 +92,24 @@ export class HealthController {
   }
 
   /**
-   * Debug endpoint — requires a valid JWT.
-   * Shows mail config status and optionally sends a test email.
-   * Use: GET /health/mail?to=you@example.com
+   * Debug mail check — platform admin only.
+   * Disabled in production (use staging/local). Public callers get 401/403.
+   * Use locally: GET /health/mail?to=you@example.com with admin Bearer token.
    */
   @Get('mail')
-  @ApiOperation({ summary: '[DEBUG] Check mail config and optionally send a test email' })
+  @UseGuards(JwtAuthGuard)
+  @AuthAudience('admin')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: '[DEBUG] Check mail config and optionally send a test email (admin, non-production)',
+  })
   @ApiQuery({ name: 'to', required: false, description: 'Send a test email to this address' })
   async checkMail(@Query('to') to: string | undefined) {
     const nodeEnv = this.configService.get<string>('app.env');
+    if (nodeEnv === 'production') {
+      throw new ForbiddenException('Mail debug route is not available in production');
+    }
+
     const mailHost = this.configService.get<string>('mail.host');
     const mailUser = this.configService.get<string>('mail.user');
     const mailFrom = this.configService.get<string>('mail.from');
@@ -97,7 +117,7 @@ export class HealthController {
 
     const config = {
       nodeEnv,
-      isProd: nodeEnv === 'production',
+      isProd: false,
       mailConfigured: !!mailHost,
       mailHost: mailHost ?? '(not set)',
       mailUser: mailUser ? `${mailUser.slice(0, 3)}***` : '(not set)',
