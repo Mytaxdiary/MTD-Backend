@@ -3,6 +3,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource, In } from 'typeorm';
 import { AdminService } from './admin.service';
+import { FileStorageService } from '../storage/file-storage.service';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import { User } from '../users/entities/user.entity';
 import { Enquiry } from '../enquiries/entities/enquiry.entity';
@@ -142,6 +143,13 @@ describe('AdminService — firm lifecycle, force logout, enquiry follow-up', () 
         { provide: getRepositoryToken(RefreshToken), useValue: mockRefreshTokenRepo },
         { provide: getRepositoryToken(AdminAuditLog), useValue: mockAuditLogRepo },
         { provide: DataSource, useValue: mockDataSource },
+        {
+          provide: FileStorageService,
+          useValue: {
+            deleteClientPortalFiles: jest.fn().mockResolvedValue(undefined),
+            delete: jest.fn().mockResolvedValue(undefined),
+          },
+        },
       ],
     }).compile();
 

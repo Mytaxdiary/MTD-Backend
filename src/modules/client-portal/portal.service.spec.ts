@@ -13,6 +13,7 @@ import { HmrcService } from '../hmrc/hmrc.service';
 import { HmrcApiClient } from '../hmrc/hmrc-api.client';
 import { MailService } from '../mail/mail.service';
 import { AppNotificationsService } from '../app-notifications/app-notifications.service';
+import { FileStorageService } from '../storage/file-storage.service';
 import * as crypto from 'crypto';
 import * as cryptoHelper from '../../common/helpers/crypto.helper';
 
@@ -125,6 +126,18 @@ describe('PortalService — login()', () => {
         {
           provide: AppNotificationsService,
           useValue: { create: jest.fn().mockResolvedValue({}) },
+        },
+        {
+          provide: FileStorageService,
+          useValue: {
+            buildPortalObjectKey: jest.fn().mockReturnValue('portal-files/t/c/x.pdf'),
+            put: jest.fn().mockResolvedValue(undefined),
+            getBuffer: jest.fn().mockResolvedValue(Buffer.from('x')),
+            delete: jest.fn().mockResolvedValue(undefined),
+            deleteClientPortalFiles: jest.fn().mockResolvedValue(undefined),
+            exists: jest.fn().mockResolvedValue(true),
+            isRemoteEnabled: jest.fn().mockReturnValue(false),
+          },
         },
       ],
     }).compile();
