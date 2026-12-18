@@ -246,7 +246,7 @@ export class ClientsService {
         invitationSent: false,
         invitationDeferred: true,
         warning:
-          'No active HMRC agent relationship found for this client. They were saved without an invitation — use Resend when you are ready to invite them.',
+          'No active HMRC agent relationship found for this client. They were saved without an invitation - use Resend when you are ready to invite them.',
       };
     }
 
