@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsEmail,
   IsIn,
   IsNotEmpty,
@@ -55,4 +56,10 @@ export class CreateClientDto {
   @IsString()
   @Matches(/^\d{10}$/, { message: 'UTR must be exactly 10 digits' })
   utr?: string;
+
+  /** When false, save the client only — HMRC invitation can be sent later via Resend. Default true. */
+  @ApiProperty({ required: false, default: true })
+  @IsOptional()
+  @IsBoolean()
+  sendHmrcInvitation?: boolean;
 }

@@ -224,6 +224,32 @@ export class ClientsService {
         this.logger.warn(`Portal invite failed for client ${client.id}: ${String(err)}`),
       );
 
+    // Existing client already authorised with this firm at HMRC — link, no new invite
+    const linked = await this.linkClientIfHmrcRelationshipActive(
+      client,
+      connection.arn,
+      accessToken,
+      fraudContext,
+    );
+    if (linked) {
+      return {
+        client: linked,
+        invitationSent: false,
+        relationshipLinked: true,
+      };
+    }
+
+    // Save only — send HMRC invitation later via Resend
+    if (dto.sendHmrcInvitation === false) {
+      return {
+        client,
+        invitationSent: false,
+        invitationDeferred: true,
+        warning:
+          'No active HMRC agent relationship found for this client. They were saved without an invitation — use Resend when you are ready to invite them.',
+      };
+    }
+
     return this.sendHmrcInvitationForClient({
       client,
       arn: connection.arn,
@@ -247,7 +273,7 @@ export class ClientsService {
   ): Promise<CreateClientResult> {
     const client = await this.findOne(tenantId, clientId);
 
-    if (client.invitationStatus === 'accepted') {
+    if (client.invitationStatus === 'accepted' && client.authorisedAt) {
       throw new BadRequestException('This client has already accepted the HMRC invitation.');
     }
 
@@ -268,6 +294,21 @@ export class ClientsService {
     const tenant = await this.tenantRepo.findOne({ where: { id: tenantId } });
     const firmName = tenant?.firmName ?? 'Your accountancy firm';
     const agentName = tenant?.contactName ?? agentEmail;
+
+    // Existing HMRC relationship — link instead of sending another invite
+    const linked = await this.linkClientIfHmrcRelationshipActive(
+      client,
+      connection.arn,
+      accessToken,
+      fraudContext,
+    );
+    if (linked) {
+      return {
+        client: linked,
+        invitationSent: false,
+        relationshipLinked: true,
+      };
+    }
 
     // Allow resend when no invitation was created, or previous invite expired/rejected/cancelled
     const canResend =
@@ -1720,7 +1761,11 @@ export class ClientsService {
     client: Client,
     fraudContext?: HmrcFraudRequestContext | null,
   ): Promise<Client> {
-    if (!['accepted', 'partial-auth'].includes(client.invitationStatus)) {
+    // Invite-accepted path, or saved without invite (check if already authorised at HMRC)
+    const canCheck =
+      ['accepted', 'partial-auth'].includes(client.invitationStatus) ||
+      (client.invitationStatus === 'pending' && !client.invitationId);
+    if (!canCheck) {
       return client;
     }
 
@@ -1740,6 +1785,54 @@ export class ClientsService {
   }
 
   /**
+   * If HMRC already has an active agent–client relationship, mark the client authorised
+   * (no new invitation). Returns the updated client, or null when inactive / check failed softly.
+   */
+  private async linkClientIfHmrcRelationshipActive(
+    client: Client,
+    arn: string,
+    accessToken: string,
+    fraudContext?: HmrcFraudRequestContext | null,
+  ): Promise<Client | null> {
+    try {
+      const result = await this.verifyHmrcRelationship(client, arn, accessToken, fraudContext);
+      if (result !== 'active') return null;
+
+      const linked = await this.persistActiveHmrcRelationship(client);
+      this.logger.log(
+        `Linked existing HMRC relationship for client ${client.id} (no new invitation)`,
+      );
+      return linked;
+    } catch (err) {
+      if (err instanceof BadRequestException) throw err;
+      this.logger.warn(
+        `Existing HMRC relationship check failed for client ${client.id}: ${String(err)}`,
+      );
+      return null;
+    }
+  }
+
+  /** Sets authorisedAt + accepted status and moves pipeline off pending-invite. */
+  private async persistActiveHmrcRelationship(client: Client): Promise<Client> {
+    let changed = false;
+    if (!client.authorisedAt) {
+      client.authorisedAt = new Date();
+      changed = true;
+    }
+    if (!['accepted', 'partial-auth'].includes(client.invitationStatus)) {
+      client.invitationStatus = 'accepted';
+      changed = true;
+    }
+    if (changed) {
+      await this.clientRepo.save(client);
+      await this.clientPipelineService.markNotStarted(client.tenantId, client.id).catch((err) => {
+        this.logger.warn(`Pipeline not-started transition failed for ${client.id}: ${String(err)}`);
+      });
+    }
+    return this.findOne(client.tenantId, client.id);
+  }
+
+  /**
    * POST /agents/{arn}/relationships — returns true and sets authorisedAt when HMRC returns 204.
    */
   private async syncRelationshipFromHmrc(
@@ -1751,18 +1844,8 @@ export class ClientsService {
     try {
       const result = await this.verifyHmrcRelationship(client, arn, accessToken, fraudContext);
       if (result === 'active') {
-        if (!client.authorisedAt) {
-          client.authorisedAt = new Date();
-          await this.clientRepo.save(client);
-          this.logger.log(`HMRC relationship active for client ${client.id}`);
-          await this.clientPipelineService
-            .markNotStarted(client.tenantId, client.id)
-            .catch((err) => {
-              this.logger.warn(
-                `Pipeline not-started transition failed for ${client.id}: ${String(err)}`,
-              );
-            });
-        }
+        await this.persistActiveHmrcRelationship(client);
+        this.logger.log(`HMRC relationship active for client ${client.id}`);
         return true;
       }
       return false;
