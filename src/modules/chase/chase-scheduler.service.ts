@@ -8,12 +8,11 @@ import { ChaseService } from './chase.service';
 import { ChaseLogsService } from '../chase-logs/chase-logs.service';
 import { ChaseTemplatesService } from '../chase-templates/chase-templates.service';
 import { chaseGreetingName, renderTemplate } from './chase-template-vars.util';
+import { normalizeChaseMode } from '../clients/chase-mode.util';
 
-/**
- * Minimum days that must have passed since the last chase before we auto-send again.
- * Prevents duplicate sends if the cron runs more than once or a manual chase was sent recently.
- */
-const CHASE_COOLDOWN_DAYS = 6;
+const DEFAULT_CHASE_FREQUENCY_DAYS = 7;
+const MIN_CHASE_FREQUENCY_DAYS = 1;
+const MAX_CHASE_FREQUENCY_DAYS = 30;
 
 /**
  * How many days after the obligation period ends we start auto-chasing.
@@ -21,6 +20,22 @@ const CHASE_COOLDOWN_DAYS = 6;
  * We also keep chasing until the deadline passes (daysOverdue > 0).
  */
 const PERIOD_END_TRIGGER_DAYS = 1;
+
+function isFirmAutoChaseOn(tenant: Tenant): boolean {
+  return tenant.autoChaseEnabled === true || Number(tenant.autoChaseEnabled) === 1;
+}
+
+function firmChaseFrequencyDays(tenant: Tenant): number {
+  const days = Number(tenant.chaseFrequencyDays);
+  if (
+    Number.isInteger(days) &&
+    days >= MIN_CHASE_FREQUENCY_DAYS &&
+    days <= MAX_CHASE_FREQUENCY_DAYS
+  ) {
+    return days;
+  }
+  return DEFAULT_CHASE_FREQUENCY_DAYS;
+}
 
 @Injectable()
 export class ChaseSchedulerService {
@@ -48,10 +63,12 @@ export class ChaseSchedulerService {
    * For every tenant, identifies clients that need chasing and auto-sends the appropriate template.
    *
    * Auto-trigger rules:
-   *   Overdue  (daysOverdue >= 1): send on day 1, then again after COOLDOWN days
-   *   Upcoming (daysOverdue between -UPCOMING_TRIGGER_DAYS and -1): send once per cooldown window
+   *   Overdue  (daysOverdue >= 1): send on day 1, then again after the firm frequency
+   *   Period ended (daysSincePeriodEnd >= 1): send once, then again after the firm frequency
    *
-   * Skips clients that were chased within the last CHASE_COOLDOWN_DAYS days.
+   * Skips a firm when auto chase is off.
+   * Skips a client unless that client is set to auto.
+   * Skips a period that was chased within the firm frequency in days.
    */
   @Cron(CronExpression.EVERY_DAY_AT_8AM)
   async runDailyChase(): Promise<void> {
@@ -82,18 +99,24 @@ export class ChaseSchedulerService {
     }
 
     this.logger.log(
-      `Auto-chase complete — sent: ${totalSent}, skipped (cooldown/no-trigger): ${totalSkipped}`,
+      `Auto-chase complete — sent: ${totalSent}, skipped (manual/cooldown/no-trigger): ${totalSkipped}`,
     );
   }
 
   // ─── Per-tenant logic ──────────────────────────────────────────────────────
 
   private async processTenant(tenant: Tenant): Promise<{ sent: number; skipped: number }> {
+    if (!isFirmAutoChaseOn(tenant)) {
+      this.logger.log(`Auto-chase skipped for tenant ${tenant.id} (firm auto chase is off)`);
+      return { sent: 0, skipped: 0 };
+    }
+
     const clients = await this.chaseService.listAllNeedsChasing(tenant.id);
     if (clients.length === 0) return { sent: 0, skipped: 0 };
 
     const templates = await this.chaseTemplatesService.list(tenant.id);
     const now = new Date();
+    const frequencyDays = firmChaseFrequencyDays(tenant);
 
     const firmName = tenant.firmName ?? 'Your accountancy firm';
     const agentName = tenant.contactName ?? 'Your accountant';
@@ -102,6 +125,11 @@ export class ChaseSchedulerService {
     let skipped = 0;
 
     for (const client of clients) {
+      if (normalizeChaseMode(client.chaseMode) !== 'auto') {
+        skipped++;
+        continue;
+      }
+
       // ── Decide whether this open period needs a chase today ─────────────────
 
       const isOverdue = client.daysOverdue >= 1;
@@ -113,11 +141,11 @@ export class ChaseSchedulerService {
         continue;
       }
 
-      // ── Cooldown check — skip if this period was chased recently ────────────
+      // ── Frequency check — skip if this period was chased within the firm wait ─
       if (client.lastChase) {
         const lastChaseDate = new Date(client.lastChase);
         const daysSince = Math.floor((now.getTime() - lastChaseDate.getTime()) / 86_400_000);
-        if (daysSince < CHASE_COOLDOWN_DAYS) {
+        if (daysSince < frequencyDays) {
           skipped++;
           continue;
         }

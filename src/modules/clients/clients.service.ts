@@ -94,6 +94,7 @@ import { ClientPipelineService } from './client-pipeline.service';
 import { User } from '../users/entities/user.entity';
 import type { RequestUser } from '../auth/strategies/jwt.strategy';
 import { staffClientWhere } from './staff-client-scope.util';
+import { normalizeChaseMode, withChaseMode } from './chase-mode.util';
 
 /** HMRC POST /relationships result. */
 type HmrcRelationshipResult = 'active' | 'inactive';
@@ -200,6 +201,7 @@ export class ClientsService {
       utr: dto.utr ?? undefined,
       invitationStatus: 'pending',
       pipelineStatus: 'pending-invite',
+      chaseMode: 'manual',
     });
 
     try {
@@ -418,6 +420,7 @@ export class ClientsService {
 
     const clients = await Promise.all(
       pageClients.map(async (c) => {
+        withChaseMode(c);
         const sources = c.authorisedAt
           ? await this.listBusinessIncomeSources(tenantId, c.id, fraudContext)
           : [];
@@ -535,7 +538,7 @@ export class ClientsService {
       where,
       order: { invitationSentAt: 'DESC' },
     });
-    return refreshed.filter((c) => !!c.invitationId);
+    return refreshed.filter((c) => !!c.invitationId).map((c) => withChaseMode(c));
   }
 
   /**
@@ -571,7 +574,7 @@ export class ClientsService {
     });
 
     // Dedupe OR results (TypeORM may return the same row twice)
-    const byId = new Map(clients.map((c) => [c.id, c]));
+    const byId = new Map(clients.map((c) => [c.id, withChaseMode(c)]));
     return [...byId.values()];
   }
 
@@ -784,7 +787,7 @@ export class ClientsService {
       where: staffClientWhere(tenantId, actor, { id }),
     });
     if (!client) throw new NotFoundException('Client not found');
-    return client;
+    return withChaseMode(client);
   }
 
   async assignClient(
@@ -828,6 +831,17 @@ export class ClientsService {
       client.preferredName = trimmed || undefined;
     }
     return this.clientRepo.save(client);
+  }
+
+  async updateChaseMode(
+    tenantId: string,
+    id: string,
+    chaseMode: 'auto' | 'manual',
+    actor?: RequestUser | null,
+  ): Promise<Client> {
+    const client = await this.findOne(tenantId, id, actor);
+    client.chaseMode = normalizeChaseMode(chaseMode);
+    return withChaseMode(await this.clientRepo.save(client));
   }
 
   /** Polls HMRC for the latest invitation status and updates the DB record. */
@@ -2100,6 +2114,7 @@ export class ClientsService {
           agentType: row.agent_type?.trim().toLowerCase() === 'supporting' ? 'supporting' : 'main',
           invitationStatus: 'pending',
           pipelineStatus: 'pending-invite',
+          chaseMode: 'manual',
         });
         const saved = await manager.save(Client, client);
         createdIds.push(saved.id);
@@ -3330,6 +3345,7 @@ export class ClientsService {
       invitationStatus: 'portal-only',
       pipelineStatus: 'portal-only',
       portalOnly: true,
+      chaseMode: 'manual',
       assignedToUserId: actor?.role === 'staff' && actor.userId ? actor.userId : null,
     });
 

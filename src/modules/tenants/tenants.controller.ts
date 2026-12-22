@@ -22,6 +22,7 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { TenantsService } from './tenants.service';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
+import { UpdateChaseSettingsDto } from './dto/update-chase-settings.dto';
 import { UpdateNotificationPreferencesDto } from '../users/dto/update-notification-preferences.dto';
 
 @ApiTags('tenants')
@@ -108,5 +109,19 @@ export class TenantsController {
     @Body() dto: UpdateNotificationPreferencesDto,
   ) {
     return this.tenantsService.updateNotificationPreferences(this.getTenantId(req), dto);
+  }
+
+  @Get('me/chase-settings')
+  @RequirePermission('canChase', 'canViewSettings')
+  @ApiOperation({ summary: 'Get auto chase settings for this firm' })
+  async getChaseSettings(@Request() req: ExpressRequest) {
+    return this.tenantsService.getChaseSettings(this.getTenantId(req));
+  }
+
+  @Patch('me/chase-settings')
+  @RequirePermission('canChase', 'canViewSettings')
+  @ApiOperation({ summary: 'Update auto chase on or off and chase frequency for this firm' })
+  async updateChaseSettings(@Request() req: ExpressRequest, @Body() dto: UpdateChaseSettingsDto) {
+    return this.tenantsService.updateChaseSettings(this.getTenantId(req), dto);
   }
 }

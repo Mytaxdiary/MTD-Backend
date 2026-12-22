@@ -30,6 +30,7 @@ import { ClientsService } from './clients.service';
 import { ClientPipelineService } from './client-pipeline.service';
 import { CreateClientDto } from './dto/create-client.dto';
 import { UpdateClientDto } from './dto/update-client.dto';
+import { UpdateChaseModeDto } from './dto/update-chase-mode.dto';
 import { UpdatePipelineStatusDto } from './dto/update-pipeline-status.dto';
 import { ResendInvitationDto } from './dto/resend-invitation.dto';
 import { ListClientsQueryDto } from './dto/list-clients-query.dto';
@@ -146,6 +147,19 @@ export class ClientsController {
     @Body() dto: AssignClientDto,
   ) {
     return this.clientsService.assignClient(req.user as RequestUser, id, dto.assignedToUserId);
+  }
+
+  /** Set whether this client is chased automatically or only by hand */
+  @Patch(':id/chase-mode')
+  @RequirePermission('canChase')
+  @ApiOperation({ summary: 'Set client chase mode to auto or manual' })
+  async updateChaseMode(
+    @Request() req: ExpressRequest,
+    @Param('id') id: string,
+    @Body() dto: UpdateChaseModeDto,
+  ) {
+    const actor = req.user as RequestUser;
+    return this.clientsService.updateChaseMode(actor.tenantId, id, dto.chaseMode, actor);
   }
 
   /** Update editable client fields (name, UTR, preferred name) */

@@ -36,6 +36,17 @@ export class Tenant extends BaseEntity {
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean;
 
+  /**
+   * Firm opt-in for automatic chase emails.
+   * Off until the firm turns it on in Settings.
+   */
+  @Column({ name: 'auto_chase_enabled', type: 'boolean', default: false })
+  autoChaseEnabled: boolean;
+
+  /** Days to wait before another automatic chase for the same period. */
+  @Column({ name: 'chase_frequency_days', type: 'int', default: 7 })
+  chaseFrequencyDays: number;
+
   /** Optional note when a platform admin deactivates the firm. Cleared on reactivate. */
   @Column({ name: 'deactivation_reason', type: 'text', nullable: true })
   deactivationReason?: string | null;

@@ -60,6 +60,7 @@ describe('TeamService.removeStaff', () => {
     expect(manager.transaction).toHaveBeenCalled();
     expect(update).toHaveBeenCalledWith(Client);
     expect(set).toHaveBeenCalledWith({ assignedToUserId: null });
+    expect(set).not.toHaveBeenCalledWith(expect.objectContaining({ chaseMode: expect.anything() }));
     expect(where).toHaveBeenCalledWith('assigned_to_user_id = :userId', { userId: 'staff-1' });
     expect(andWhere).toHaveBeenCalledWith('tenant_id = :tenantId', { tenantId });
     expect(execute).toHaveBeenCalled();

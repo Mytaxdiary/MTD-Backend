@@ -10,6 +10,7 @@ import { Repository } from 'typeorm';
 import { Tenant } from './entities/tenant.entity';
 import { NotificationPreferences } from './entities/notification-preferences.entity';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
+import { UpdateChaseSettingsDto } from './dto/update-chase-settings.dto';
 import { UpdateNotificationPreferencesDto } from '../users/dto/update-notification-preferences.dto';
 import { UsersService } from '../users/users.service';
 import { FileStorageService } from '../storage/file-storage.service';
@@ -30,6 +31,15 @@ export type FirmDetailsDto = {
   hasLogo: boolean;
 };
 
+export type ChaseSettingsDto = {
+  autoChaseEnabled: boolean;
+  chaseFrequencyDays: number;
+};
+
+const DEFAULT_CHASE_FREQUENCY_DAYS = 7;
+const MIN_CHASE_FREQUENCY_DAYS = 1;
+const MAX_CHASE_FREQUENCY_DAYS = 30;
+
 @Injectable()
 export class TenantsService {
   constructor(
@@ -49,6 +59,8 @@ export class TenantsService {
     const tenant = this.tenantRepo.create({
       firmName,
       isActive: true,
+      autoChaseEnabled: false,
+      chaseFrequencyDays: DEFAULT_CHASE_FREQUENCY_DAYS,
       contactName: prefill?.contactName,
       contactEmail: prefill?.contactEmail,
     });
@@ -153,5 +165,56 @@ export class TenantsService {
     const prefs = await this.getNotificationPreferences(tenantId);
     Object.assign(prefs, dto);
     return this.notifRepo.save(prefs);
+  }
+
+  toChaseSettingsDto(tenant: Tenant): ChaseSettingsDto {
+    const days = Number(tenant.chaseFrequencyDays);
+    return {
+      autoChaseEnabled: Boolean(tenant.autoChaseEnabled),
+      chaseFrequencyDays:
+        Number.isInteger(days) &&
+        days >= MIN_CHASE_FREQUENCY_DAYS &&
+        days <= MAX_CHASE_FREQUENCY_DAYS
+          ? days
+          : DEFAULT_CHASE_FREQUENCY_DAYS,
+    };
+  }
+
+  async getChaseSettings(tenantId: string): Promise<ChaseSettingsDto> {
+    const tenant = await this.tenantRepo.findOne({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant not found');
+    return this.toChaseSettingsDto(tenant);
+  }
+
+  async updateChaseSettings(
+    tenantId: string,
+    dto: UpdateChaseSettingsDto,
+  ): Promise<ChaseSettingsDto> {
+    if (dto.autoChaseEnabled === undefined && dto.chaseFrequencyDays === undefined) {
+      throw new BadRequestException('Provide autoChaseEnabled or chaseFrequencyDays.');
+    }
+    const tenant = await this.tenantRepo.findOne({ where: { id: tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant not found');
+    if (dto.autoChaseEnabled !== undefined) {
+      if (typeof dto.autoChaseEnabled !== 'boolean') {
+        throw new BadRequestException('autoChaseEnabled must be true or false.');
+      }
+      tenant.autoChaseEnabled = dto.autoChaseEnabled;
+    }
+    if (dto.chaseFrequencyDays !== undefined) {
+      const days = Number(dto.chaseFrequencyDays);
+      if (
+        !Number.isInteger(days) ||
+        days < MIN_CHASE_FREQUENCY_DAYS ||
+        days > MAX_CHASE_FREQUENCY_DAYS
+      ) {
+        throw new BadRequestException(
+          `Chase frequency must be a whole number of days between ${MIN_CHASE_FREQUENCY_DAYS} and ${MAX_CHASE_FREQUENCY_DAYS}.`,
+        );
+      }
+      tenant.chaseFrequencyDays = days;
+    }
+    const saved = await this.tenantRepo.save(tenant);
+    return this.toChaseSettingsDto(saved);
   }
 }

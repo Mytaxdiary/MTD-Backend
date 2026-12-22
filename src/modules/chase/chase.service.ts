@@ -7,6 +7,7 @@ import { ChaseLogsService, chasePeriodRowKey } from '../chase-logs/chase-logs.se
 import type { ListChaseClientsQueryDto } from './dto/list-chase-clients-query.dto';
 import type { RequestUser } from '../auth/strategies/jwt.strategy';
 import { staffClientWhere } from '../clients/staff-client-scope.util';
+import { normalizeChaseMode } from '../clients/chase-mode.util';
 import type { HmrcFraudRequestContext } from '../hmrc/fraud-prevention.types';
 import {
   chaseGreetingName,
@@ -42,6 +43,7 @@ export type ChaseClientDto = {
   status: string;
   channel: string;
   workflowType: string;
+  chaseMode: 'auto' | 'manual';
   /** True when HMRC obligations failed and calendar fallback was used */
   obligationsFallback?: boolean;
 };
@@ -259,6 +261,7 @@ export class ChaseService {
             status: 'not-started',
             channel: 'email',
             workflowType: client.workflowType ?? 'bookkeeping',
+            chaseMode: normalizeChaseMode(client.chaseMode),
           });
         }
       }
@@ -335,6 +338,7 @@ export class ChaseService {
         status: 'not-started',
         channel: 'email',
         workflowType: client.workflowType ?? 'bookkeeping',
+        chaseMode: normalizeChaseMode(client.chaseMode),
         obligationsFallback: true,
       };
     });

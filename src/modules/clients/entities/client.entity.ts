@@ -118,6 +118,13 @@ export class Client extends BaseEntity {
   @Column({ name: 'workflow_type', type: 'varchar', length: 20, nullable: true, default: null })
   workflowType?: string;
 
+  /**
+   * Auto chase is sent only when the firm has auto chase on and this client is auto.
+   * Existing and new clients start as manual.
+   */
+  @Column({ name: 'chase_mode', type: 'varchar', length: 16, default: 'manual' })
+  chaseMode: 'auto' | 'manual';
+
   @ManyToOne(() => User, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'assigned_to_user_id' })
   assignedTo?: User | null;

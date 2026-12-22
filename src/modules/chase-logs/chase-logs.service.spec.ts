@@ -75,6 +75,23 @@ describe('ChaseLogsService — business/period-scoped chase', () => {
     expect(saved.periodStartDate).toBe('2025-04-06');
   });
 
+  it('still sends a manual chase when the client is manual', async () => {
+    mockClientRepo.findOne.mockResolvedValue({
+      id: clientId,
+      tenantId,
+      chaseMode: 'manual',
+    });
+    await expect(
+      service.create(tenantId, {
+        clientId,
+        channel: 'email',
+        subject: 'Hi',
+        body: 'Please file',
+      }),
+    ).resolves.toMatchObject({ clientId, status: 'sent' });
+    expect(mockRepo.save).toHaveBeenCalled();
+  });
+
   it('create rejects clients outside the tenant', async () => {
     mockClientRepo.findOne.mockResolvedValue(null);
     await expect(
