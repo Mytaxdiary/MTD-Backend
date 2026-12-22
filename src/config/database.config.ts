@@ -1,6 +1,7 @@
 import { registerAs } from '@nestjs/config';
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { join } from 'path';
+import { migrationFilePaths } from '../database/migration-files';
 
 export default registerAs('database', () => ({
   host: process.env.DB_HOST || 'localhost',
@@ -24,7 +25,7 @@ export const typeOrmConfig = (): TypeOrmModuleOptions => ({
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
   entities: [join(__dirname, '../**/*.entity{.ts,.js}')],
-  migrations: [join(__dirname, '../database/migrations/*{.ts,.js}')],
+  migrations: migrationFilePaths(join(__dirname, '../database/migrations')),
   autoLoadEntities: true,
   synchronize: false,
   logging: ['error'],

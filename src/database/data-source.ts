@@ -1,6 +1,7 @@
 import * as dotenv from 'dotenv';
 import { DataSource } from 'typeorm';
 import { join } from 'path';
+import { migrationFilePaths } from './migration-files';
 
 /**
  * Standalone TypeORM DataSource used by the TypeORM CLI for migrations.
@@ -21,7 +22,7 @@ export const AppDataSource = new DataSource({
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
   entities: [join(__dirname, '/../**/*.entity{.ts,.js}')],
-  migrations: [join(__dirname, '/migrations/*{.ts,.js}')],
+  migrations: migrationFilePaths(join(__dirname, 'migrations')),
   synchronize: false,
   logging: false,
 });

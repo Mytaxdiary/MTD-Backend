@@ -1,4 +1,4 @@
-import { AddAutoChaseSettings1783100000000 } from './1783100000000-AddAutoChaseSettings';
+import { AddAutoChaseSettings1783100000000 } from './migrations/1783100000000-AddAutoChaseSettings';
 
 describe('AddAutoChaseSettings migration defaults', () => {
   it('sets existing firms to auto chase off and existing clients to manual', async () => {
