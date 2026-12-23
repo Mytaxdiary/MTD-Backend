@@ -15,6 +15,8 @@ export const envValidationSchema = Joi.object({
 
   // App
   FRONTEND_URL: Joi.string().uri().default('http://localhost:3000'),
+  // Temporary extra CORS origins, comma-separated. Remove after local FE testing.
+  CORS_EXTRA_ORIGINS: Joi.string().allow('').optional(),
 
   // Rate limiting
   THROTTLE_TTL: Joi.number().default(60),

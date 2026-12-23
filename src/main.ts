@@ -23,6 +23,10 @@ async function bootstrap() {
   const configService = app.get(ConfigService);
   const port = configService.get<number>('app.port') ?? 3500;
   const frontendUrl = configService.get<string>('app.frontendUrl');
+  const corsExtraOrigins = (configService.get<string>('app.corsExtraOrigins') ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
   const nodeEnv = configService.get<string>('app.env') ?? 'development';
 
   // Cookie parsing (required for httpOnly cookie-based auth)
@@ -32,7 +36,10 @@ async function bootstrap() {
   app.use(helmet());
 
   // CORS
-  const allowedOrigins = nodeEnv === 'production' ? [frontendUrl].filter(Boolean) : true;
+  const allowedOrigins =
+    nodeEnv === 'production'
+      ? [...new Set([frontendUrl, ...corsExtraOrigins].filter(Boolean))]
+      : true;
 
   app.enableCors({
     origin: allowedOrigins,
