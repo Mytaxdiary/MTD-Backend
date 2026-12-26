@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { ChaseLog } from './entities/chase-log.entity';
@@ -6,6 +6,7 @@ import { CreateChaseLogDto } from './dto/create-chase-log.dto';
 import { Client } from '../clients/entities/client.entity';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import { MailService } from '../mail/mail.service';
+import { EmailConnectionsService } from '../email-connections/email-connections.service';
 import { staffClientWhere } from '../clients/staff-client-scope.util';
 
 export type ChaseLogSummary = {
@@ -58,6 +59,7 @@ export class ChaseLogsService {
     @InjectRepository(Tenant)
     private readonly tenantRepo: Repository<Tenant>,
     private readonly mailService: MailService,
+    private readonly emailConnectionsService: EmailConnectionsService,
   ) {}
 
   /**
@@ -75,6 +77,13 @@ export class ChaseLogsService {
       where: staffClientWhere(tenantId, actor, { id: dto.clientId }),
     });
     if (!client) throw new NotFoundException('Client not found');
+
+    if (dto.channel === 'email') {
+      await this.emailConnectionsService.assertFirmMailboxConnected(tenantId);
+      if (!client.email) {
+        throw new BadRequestException('This client has no email address.');
+      }
+    }
 
     const log = this.repo.create({
       clientId: dto.clientId,
@@ -121,7 +130,7 @@ export class ChaseLogsService {
         client.email,
         dto.subject,
         dto.body,
-        actingUserId,
+        tenantId,
       );
       await this.repo.update(logId, {
         fromEmail: meta.fromEmail,

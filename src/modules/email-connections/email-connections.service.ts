@@ -134,10 +134,10 @@ export class EmailConnectionsService {
     const accessToken = tokenData.access_token;
     const emailAddress = await this.fetchMailboxEmail(provider, accessToken);
 
-    // Include soft-deleted rows — disconnect uses softRemove, but userId is globally unique.
+    // Include soft-deleted rows — disconnect uses softRemove, and tenantId is unique.
     // Reconnecting must revive the same row; `deletedAt = undefined` is ignored on save.
     const existing = await this.connectionRepo.findOne({
-      where: { userId },
+      where: { tenantId },
       withDeleted: true,
     });
     if (existing?.deletedAt) {
@@ -145,18 +145,19 @@ export class EmailConnectionsService {
       existing.deletedAt = undefined;
     }
     const connection = existing ?? this.connectionRepo.create({ userId, tenantId });
+    connection.userId = userId;
     connection.tenantId = tenantId;
     connection.provider = provider;
     connection.emailAddress = emailAddress;
     this.applyTokenResponse(connection, tokenData, { setConnectedAt: true });
     await this.connectionRepo.save(connection);
-    this.logger.log(`Email connection (${provider}) saved for user ${userId}`);
+    this.logger.log(`Email connection (${provider}) saved for firm ${tenantId}`);
     return connection;
   }
 
-  async refreshTokens(userId: string): Promise<EmailConnection> {
+  async refreshTokens(tenantId: string): Promise<EmailConnection> {
     const connection = await this.connectionRepo.findOne({
-      where: { userId, deletedAt: IsNull() },
+      where: { tenantId, deletedAt: IsNull() },
     });
     if (!connection) {
       throw new NotFoundException('No email connection found. Connect Gmail or Outlook first.');
@@ -182,16 +183,16 @@ export class EmailConnectionsService {
 
     this.applyTokenResponse(connection, tokenData, { setConnectedAt: false });
     await this.connectionRepo.save(connection);
-    this.logger.log(`Email tokens refreshed for user ${userId}`);
+    this.logger.log(`Email tokens refreshed for firm ${tenantId}`);
     return connection;
   }
 
-  async getValidAccessToken(userId: string): Promise<{
+  async getValidAccessToken(tenantId: string): Promise<{
     accessToken: string;
     connection: EmailConnection;
   } | null> {
     const connection = await this.connectionRepo.findOne({
-      where: { userId, deletedAt: IsNull() },
+      where: { tenantId, deletedAt: IsNull() },
     });
     if (!connection || connection.status === 'disconnected') return null;
 
@@ -204,17 +205,17 @@ export class EmailConnectionsService {
     }
 
     try {
-      const refreshed = await this.refreshTokens(userId);
+      const refreshed = await this.refreshTokens(tenantId);
       return { accessToken: this.decryptToken(refreshed.accessToken), connection: refreshed };
     } catch (err) {
-      this.logger.warn(`Email token refresh failed for ${userId}: ${String(err)}`);
+      this.logger.warn(`Email token refresh failed for firm ${tenantId}: ${String(err)}`);
       return null;
     }
   }
 
-  async getStatus(userId: string): Promise<EmailStatusDto> {
+  async getStatus(tenantId: string): Promise<EmailStatusDto> {
     const connection = await this.connectionRepo.findOne({
-      where: { userId, deletedAt: IsNull() },
+      where: { tenantId, deletedAt: IsNull() },
     });
     if (!connection || connection.status === 'disconnected') {
       return { connected: false };
@@ -242,31 +243,41 @@ export class EmailConnectionsService {
     };
   }
 
-  async disconnect(userId: string): Promise<void> {
+  async disconnect(tenantId: string): Promise<void> {
     const connection = await this.connectionRepo.findOne({
-      where: { userId, deletedAt: IsNull() },
+      where: { tenantId, deletedAt: IsNull() },
     });
     if (!connection) return;
     await this.connectionRepo.softRemove(connection);
-    this.logger.log(`Email connection disconnected for user ${userId}`);
+    this.logger.log(`Email connection disconnected for firm ${tenantId}`);
+  }
+
+  async isFirmMailboxConnected(tenantId: string): Promise<boolean> {
+    const status = await this.getStatus(tenantId);
+    return status.connected === true;
+  }
+
+  async assertFirmMailboxConnected(tenantId: string): Promise<void> {
+    if (await this.isFirmMailboxConnected(tenantId)) return;
+    throw new BadRequestException('Connect Gmail or Outlook before sending client emails.');
   }
 
   /**
-   * Send via the agent's connected mailbox.
-   * Returns null when no usable connection (caller should fall back to SMTP).
+   * Send via the firm's connected mailbox.
+   * Returns null when no usable connection.
    */
-  async sendAsAgent(opts: {
-    userId: string;
+  async sendAsFirm(opts: {
+    tenantId: string;
     to: string;
     subject: string;
     html: string;
     text: string;
   }): Promise<{ fromEmail: string; fromName: string } | null> {
-    const tokenBundle = await this.getValidAccessToken(opts.userId);
+    const tokenBundle = await this.getValidAccessToken(opts.tenantId);
     if (!tokenBundle) return null;
 
     const { accessToken, connection } = tokenBundle;
-    const user = await this.userRepo.findOne({ where: { id: opts.userId } });
+    const user = await this.userRepo.findOne({ where: { id: connection.userId } });
     const fromName = user
       ? `${user.firstName} ${user.lastName}`.trim() || connection.emailAddress
       : connection.emailAddress;
@@ -292,7 +303,7 @@ export class EmailConnectionsService {
       return { fromEmail: connection.emailAddress, fromName };
     } catch (err) {
       this.logger.error(
-        `Agent mailbox send failed (${connection.provider}) for user ${opts.userId}`,
+        `Firm mailbox send failed (${connection.provider}) for firm ${opts.tenantId}`,
         err,
       );
       return null;

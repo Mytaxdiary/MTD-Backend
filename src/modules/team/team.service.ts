@@ -307,7 +307,16 @@ export class TeamService {
         'UPDATE chase_logs SET sent_by_user_id = NULL WHERE sent_by_user_id = ?',
         [user.id],
       );
-      await manager.query('DELETE FROM email_connections WHERE user_id = ?', [user.id]);
+      // Firm mailbox is shared. If this staff member connected it, keep the
+      // connection and point it at the owner so the user delete does not cascade.
+      await manager.query(
+        `UPDATE email_connections ec
+         INNER JOIN users u ON u.tenant_id = ec.tenant_id
+         INNER JOIN roles r ON r.id = u.role_id
+         SET ec.user_id = u.id
+         WHERE ec.user_id = ? AND ec.tenant_id = ? AND r.name = 'owner'`,
+        [user.id, actor.tenantId],
+      );
       await manager.delete(User, { id: user.id, tenantId: actor.tenantId });
     });
   }

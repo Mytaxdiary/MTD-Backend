@@ -15,6 +15,7 @@ import { UsersService } from '../users/users.service';
 import { TenantsService } from '../tenants/tenants.service';
 import { MailService } from '../mail/mail.service';
 import { BillingService } from '../billing/billing.service';
+import { EmailConnectionsService } from '../email-connections/email-connections.service';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { EmailVerificationToken } from './entities/email-verification-token.entity';
@@ -58,6 +59,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly mailService: MailService,
+    private readonly emailConnectionsService: EmailConnectionsService,
     private readonly turnstileService: TurnstileService,
     @InjectRepository(RefreshToken)
     private readonly refreshTokenRepo: Repository<RefreshToken>,
@@ -615,7 +617,7 @@ export class AuthService {
     return this.toAuthUser(user, tenant);
   }
 
-  private toAuthUser(user: User, tenant?: Tenant | null): AuthUserResponse {
+  private async toAuthUser(user: User, tenant?: Tenant | null): Promise<AuthUserResponse> {
     const role = resolveAppRole(user.role?.name);
     const permissions =
       role === 'admin' ? EMPTY_PERMISSIONS : normalizePermissions(user.permissions, role);
@@ -623,6 +625,10 @@ export class AuthService {
     // Owners who signed up via Google (or never finished firm profile) see a banner.
     const needsFirmDetails =
       role === 'owner' && tenant ? !this.tenantsService.isFirmProfileComplete(tenant) : false;
+    const firmMailboxConnected = tenant
+      ? await this.emailConnectionsService.isFirmMailboxConnected(tenant.id)
+      : false;
+    const needsMailboxConnection = role === 'owner' && tenant ? !firmMailboxConnected : false;
     return {
       id: user.id,
       name: `${user.firstName} ${user.lastName}`,
@@ -638,6 +644,8 @@ export class AuthService {
       billingStatus: tenant?.billingStatus ?? null,
       trialEndsAt,
       needsFirmDetails,
+      needsMailboxConnection,
+      firmMailboxConnected,
     };
   }
 

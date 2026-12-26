@@ -22,6 +22,7 @@ import { TenantsModule } from '../tenants/tenants.module';
 import { MailModule } from '../mail/mail.module';
 import { TeamModule } from '../team/team.module';
 import { BillingModule } from '../billing/billing.module';
+import { EmailConnectionsModule } from '../email-connections/email-connections.module';
 import { requireJwtSecret } from '../../config/require-jwt-secret';
 
 @Module({
@@ -51,6 +52,7 @@ import { requireJwtSecret } from '../../config/require-jwt-secret';
     MailModule,
     TeamModule,
     BillingModule,
+    EmailConnectionsModule,
   ],
   controllers: [AuthController, SocialAuthController],
   providers: [

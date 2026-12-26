@@ -11,6 +11,7 @@ import { ClientsController } from './clients.controller';
 import { StaffAssignedClientInterceptor } from './staff-assigned-client.interceptor';
 import { HmrcModule } from '../hmrc/hmrc.module';
 import { MailModule } from '../mail/mail.module';
+import { EmailConnectionsModule } from '../email-connections/email-connections.module';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import { NotificationPreferences } from '../tenants/entities/notification-preferences.entity';
 import { User } from '../users/entities/user.entity';
@@ -29,6 +30,7 @@ import { ClientPortalModule } from '../client-portal/client-portal.module';
     ]),
     HmrcModule,
     MailModule,
+    EmailConnectionsModule,
     AppNotificationsModule,
     ClientPortalModule,
     MulterModule.register({ storage: memoryStorage() }),

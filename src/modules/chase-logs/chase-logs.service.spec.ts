@@ -5,6 +5,7 @@ import { ChaseLog } from './entities/chase-log.entity';
 import { Client } from '../clients/entities/client.entity';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import { MailService } from '../mail/mail.service';
+import { EmailConnectionsService } from '../email-connections/email-connections.service';
 
 describe('ChaseLogsService — business/period-scoped chase', () => {
   const tenantId = 'tenant-1';
@@ -20,7 +21,12 @@ describe('ChaseLogsService — business/period-scoped chase', () => {
 
   const mockClientRepo = { findOne: jest.fn() };
   const mockTenantRepo = { findOne: jest.fn() };
-  const mockMailService = { sendChaseEmail: jest.fn() };
+  const mockMailService = {
+    sendChaseEmail: jest.fn().mockResolvedValue({ via: 'agent', fromEmail: 'firm@example.com' }),
+  };
+  const mockEmailConnectionsService = {
+    assertFirmMailboxConnected: jest.fn().mockResolvedValue(undefined),
+  };
 
   let service: ChaseLogsService;
 
@@ -33,6 +39,7 @@ describe('ChaseLogsService — business/period-scoped chase', () => {
         { provide: getRepositoryToken(Client), useValue: mockClientRepo },
         { provide: getRepositoryToken(Tenant), useValue: mockTenantRepo },
         { provide: MailService, useValue: mockMailService },
+        { provide: EmailConnectionsService, useValue: mockEmailConnectionsService },
       ],
     }).compile();
     service = module.get(ChaseLogsService);
@@ -44,7 +51,11 @@ describe('ChaseLogsService — business/period-scoped chase', () => {
   });
 
   it('create persists business + period fields', async () => {
-    mockClientRepo.findOne.mockResolvedValue({ id: clientId, tenantId });
+    mockClientRepo.findOne.mockResolvedValue({
+      id: clientId,
+      tenantId,
+      email: 'client@example.com',
+    });
     const saved = await service.create(tenantId, {
       clientId,
       businessId: 'biz-a',
@@ -80,6 +91,7 @@ describe('ChaseLogsService — business/period-scoped chase', () => {
       id: clientId,
       tenantId,
       chaseMode: 'manual',
+      email: 'client@example.com',
     });
     await expect(
       service.create(tenantId, {

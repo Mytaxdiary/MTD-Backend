@@ -7,16 +7,17 @@ export type EmailProvider = 'gmail' | 'outlook';
 export type EmailConnectionStatus = 'connected' | 'disconnected' | 'expired';
 
 /**
- * Per-agent mailbox OAuth connection (Gmail or Outlook).
- * One active connection per user — used to send client-facing emails.
+ * Firm mailbox OAuth connection (Gmail or Outlook).
+ * One connection per firm. The owner connects it; staff use the same mailbox.
  */
 @Entity('email_connections')
-@Index('UQ_email_connections_user_id', ['userId'], { unique: true })
+@Index('UQ_email_connections_tenant_id', ['tenantId'], { unique: true })
 export class EmailConnection extends BaseEntity {
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'user_id' })
   user?: User;
 
+  /** User who connected the firm mailbox. */
   @Column({ name: 'user_id', type: 'varchar', length: 36 })
   userId: string;
 

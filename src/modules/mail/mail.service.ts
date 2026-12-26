@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
@@ -74,7 +74,7 @@ import {
 import { EmailConnectionsService } from '../email-connections/email-connections.service';
 
 export type ClientMailSendMeta = {
-  /** agent = connected mailbox; system = MAIL_FROM SMTP */
+  /** agent = firm mailbox. Client emails no longer use MAIL_FROM. */
   via: 'agent' | 'system';
   fromEmail: string;
 };
@@ -272,7 +272,7 @@ export class MailService {
     to: string,
     subject: string,
     body: string,
-    actingUserId?: string,
+    tenantId: string,
   ): Promise<ClientMailSendMeta> {
     const html = `<div style="font-family:sans-serif;font-size:14px;line-height:1.6;color:#1E293B">
 ${body
@@ -280,7 +280,7 @@ ${body
   .map((l) => (l.trim() === '' ? '<br>' : `<p style="margin:0 0 8px">${l}</p>`))
   .join('\n')}
 </div>`;
-    return this.sendClientFacing(to, subject, html, body, actingUserId);
+    return this.sendClientFacing(to, subject, html, body, tenantId);
   }
 
   async sendInvitationAcceptedEmail(data: InvitationAcceptedEmailData): Promise<void> {
@@ -294,42 +294,42 @@ ${body
 
   async sendClientInvitationEmail(
     data: ClientInvitationEmailData,
-    actingUserId?: string,
+    tenantId: string,
   ): Promise<ClientMailSendMeta> {
     return this.sendClientFacing(
       data.to,
       `${data.firmName}: Making Tax Digital setup`,
       clientInvitationTemplate(data),
       clientInvitationPlainText(data),
-      actingUserId,
+      tenantId,
     );
   }
 
   async sendPortalInvite(
     to: string,
     data: PortalInviteEmailData,
-    actingUserId?: string,
+    tenantId: string,
   ): Promise<ClientMailSendMeta> {
     return this.sendClientFacing(
       to,
       `${data.firmName}: set up your client portal`,
       portalInviteTemplate(data),
       portalInvitePlainText(data),
-      actingUserId,
+      tenantId,
     );
   }
 
   async sendPortalMessage(
     to: string,
     data: PortalMessageEmailData,
-    actingUserId?: string,
+    tenantId: string,
   ): Promise<ClientMailSendMeta> {
     return this.sendClientFacing(
       to,
       `[${data.firmName}] ${data.subject}`,
       portalMessageTemplate(data),
       portalMessagePlainText(data),
-      actingUserId,
+      tenantId,
     );
   }
 
@@ -372,33 +372,35 @@ ${body
   // ── Private helpers ──────────────────────────────────────────────────────
 
   /**
-   * Client-facing path: try agent mailbox first, then system SMTP.
+   * Client-facing path: firm mailbox only. Never falls back to MAIL_FROM.
    */
   private async sendClientFacing(
     to: string,
     subject: string,
     html: string,
     text: string,
-    actingUserId?: string,
+    tenantId: string,
   ): Promise<ClientMailSendMeta> {
-    if (actingUserId && this.emailConnectionsService) {
-      const agent = await this.emailConnectionsService.sendAsAgent({
-        userId: actingUserId,
-        to,
-        subject,
-        html,
-        text,
-      });
-      if (agent) {
-        this.logger.log(
-          `Email sent via agent mailbox → ${to} (${subject}) from ${agent.fromEmail}`,
-        );
-        return { via: 'agent', fromEmail: agent.fromEmail };
-      }
+    if (!this.emailConnectionsService) {
+      throw new BadRequestException('Connect Gmail or Outlook before sending client emails.');
     }
 
-    await this.send(to, subject, html, text);
-    return { via: 'system', fromEmail: this.fromEmail };
+    await this.emailConnectionsService.assertFirmMailboxConnected(tenantId);
+    const firm = await this.emailConnectionsService.sendAsFirm({
+      tenantId,
+      to,
+      subject,
+      html,
+      text,
+    });
+    if (!firm) {
+      throw new BadRequestException(
+        'Could not send from the firm mailbox. Reconnect Gmail or Outlook in Settings.',
+      );
+    }
+
+    this.logger.log(`Email sent via firm mailbox → ${to} (${subject}) from ${firm.fromEmail}`);
+    return { via: 'agent', fromEmail: firm.fromEmail };
   }
 
   private async send(to: string, subject: string, html: string, text: string): Promise<void> {

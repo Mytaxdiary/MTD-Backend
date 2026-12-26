@@ -23,6 +23,7 @@ import { HmrcService } from '../hmrc/hmrc.service';
 import { HmrcApiClient } from '../hmrc/hmrc-api.client';
 import type { HmrcFraudRequestContext } from '../hmrc/fraud-prevention.types';
 import { MailService } from '../mail/mail.service';
+import { EmailConnectionsService } from '../email-connections/email-connections.service';
 import { Tenant } from '../tenants/entities/tenant.entity';
 import {
   invitationErrorToUserMessage,
@@ -138,6 +139,7 @@ export class ClientsService {
     private readonly hmrcService: HmrcService,
     private readonly hmrcApiClient: HmrcApiClient,
     private readonly mailService: MailService,
+    private readonly emailConnectionsService: EmailConnectionsService,
     private readonly appNotificationsService: AppNotificationsService,
     private readonly portalService: PortalService,
     private readonly clientPipelineService: ClientPipelineService,
@@ -156,6 +158,8 @@ export class ClientsService {
     fraudContext?: HmrcFraudRequestContext | null,
     actingUserId?: string,
   ): Promise<CreateClientResult> {
+    await this.emailConnectionsService.assertFirmMailboxConnected(tenantId);
+
     // 1. Check HMRC connection and ARN
     const connection = await this.hmrcService.getStatus(tenantId);
     if (!connection || connection.status !== 'connected') {
@@ -274,6 +278,7 @@ export class ClientsService {
     actingUserId?: string,
   ): Promise<CreateClientResult> {
     const client = await this.findOne(tenantId, clientId);
+    await this.emailConnectionsService.assertFirmMailboxConnected(tenantId);
 
     if (client.invitationStatus === 'accepted' && client.authorisedAt) {
       throw new BadRequestException('This client has already accepted the HMRC invitation.');
@@ -1980,7 +1985,7 @@ export class ClientsService {
             firmName,
             personalMessage: personalMsg,
           },
-          actingUserId,
+          client.tenantId,
         )
         .catch((err) => this.logger.error(`Notification email failed for ${client.email}`, err));
 
@@ -2271,8 +2276,8 @@ export class ClientsService {
   }
 
   /**
-   * YTD totals (BISS v3.0) + per-period / cumulative submissions
-   * (Self-Employment Business + Property Business APIs).
+   * Submitted figures from period or cumulative APIs.
+   * Totals are the sum of the submitted rows shown on the client profile.
    */
   async getSubmittedFigures(
     tenantId: string,
@@ -2280,10 +2285,9 @@ export class ClientsService {
     taxYear?: string,
     fraudContext?: HmrcFraudRequestContext | null,
   ): Promise<SubmittedFiguresResponse> {
-    const summary = await this.getIncomeSummary(tenantId, clientId, taxYear, fraudContext);
     const client = await this.ensureClientAuthorisedForMtd(tenantId, clientId, fraudContext);
     const accessToken = await this.hmrcService.getValidAccessToken(tenantId);
-    const resolvedTaxYear = summary.taxYear;
+    const resolvedTaxYear = taxYear ?? currentUkTaxYear();
     const useCumulative = this.taxYearStartYear(resolvedTaxYear) >= 2025;
 
     const businesses = await this.listBusinessesLite(client.nino, accessToken, fraudContext);
@@ -2318,20 +2322,27 @@ export class ClientsService {
       });
     }
 
-    let totalIncome = summary.totalIncome;
-    let totalExpenses = summary.totalExpenses;
-    let netProfit = summary.netProfit;
-    let netLoss = summary.netLoss;
+    const totalIncome = periods.reduce((s, p) => s + p.income, 0);
+    const totalExpenses = periods.reduce((s, p) => s + p.expenses, 0);
+    const net = totalIncome - totalExpenses;
+    const netProfit = net > 0 ? net : 0;
+    const netLoss = net < 0 ? Math.abs(net) : 0;
 
-    // When BISS has no usable rows, fall back to sanitised period totals for the YTD header
-    const bissEmpty = summary.businesses.length === 0 && totalIncome === 0 && totalExpenses === 0;
-    if (bissEmpty && periods.length > 0) {
-      totalIncome = periods.reduce((s, p) => s + p.income, 0);
-      totalExpenses = periods.reduce((s, p) => s + p.expenses, 0);
-      const net = totalIncome - totalExpenses;
-      netProfit = net > 0 ? net : 0;
-      netLoss = net < 0 ? Math.abs(net) : 0;
-    }
+    const businessBreakdown = businesses.map((biz) => {
+      const bizPeriods = periods.filter((p) => p.businessId === biz.businessId);
+      const bizIncome = bizPeriods.reduce((s, p) => s + p.income, 0);
+      const bizExpenses = bizPeriods.reduce((s, p) => s + p.expenses, 0);
+      const bizNet = bizIncome - bizExpenses;
+      return {
+        businessId: biz.businessId,
+        typeOfBusiness: biz.typeOfBusiness,
+        tradingName: biz.tradingName,
+        totalIncome: bizIncome,
+        totalExpenses: bizExpenses,
+        netProfit: bizNet > 0 ? bizNet : 0,
+        netLoss: bizNet < 0 ? Math.abs(bizNet) : 0,
+      };
+    });
 
     return {
       taxYear: resolvedTaxYear,
@@ -2340,7 +2351,7 @@ export class ClientsService {
       netProfit,
       netLoss,
       periods,
-      businesses: summary.businesses,
+      businesses: businessBreakdown,
     };
   }
 
@@ -3322,6 +3333,7 @@ export class ClientsService {
     actingUserId?: string,
     actor?: RequestUser | null,
   ): Promise<{ client: Client; message: string }> {
+    await this.emailConnectionsService.assertFirmMailboxConnected(tenantId);
     const email = dto.email.trim().toLowerCase();
     const firstName = dto.firstName.trim();
     const lastName = dto.lastName.trim();
@@ -3358,13 +3370,7 @@ export class ClientsService {
       throw err;
     }
 
-    await this.portalService
-      .createAndInvite(tenantId, client.id, email, name, actingUserId)
-      .catch((err) => {
-        this.logger.warn(
-          `Portal invite failed for portal-only client ${client.id}: ${String(err)}`,
-        );
-      });
+    await this.portalService.createAndInvite(tenantId, client.id, email, name, actingUserId);
 
     return {
       client,

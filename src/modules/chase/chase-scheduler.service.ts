@@ -7,6 +7,7 @@ import { Tenant } from '../tenants/entities/tenant.entity';
 import { ChaseService } from './chase.service';
 import { ChaseLogsService } from '../chase-logs/chase-logs.service';
 import { ChaseTemplatesService } from '../chase-templates/chase-templates.service';
+import { EmailConnectionsService } from '../email-connections/email-connections.service';
 import { chaseGreetingName, renderTemplate } from './chase-template-vars.util';
 import { normalizeChaseMode } from '../clients/chase-mode.util';
 
@@ -47,6 +48,7 @@ export class ChaseSchedulerService {
     private readonly chaseService: ChaseService,
     private readonly chaseLogsService: ChaseLogsService,
     private readonly chaseTemplatesService: ChaseTemplatesService,
+    private readonly emailConnectionsService: EmailConnectionsService,
     private readonly configService: ConfigService,
   ) {
     if (!this.isChaseCronEnabled()) {
@@ -108,6 +110,11 @@ export class ChaseSchedulerService {
   private async processTenant(tenant: Tenant): Promise<{ sent: number; skipped: number }> {
     if (!isFirmAutoChaseOn(tenant)) {
       this.logger.log(`Auto-chase skipped for tenant ${tenant.id} (firm auto chase is off)`);
+      return { sent: 0, skipped: 0 };
+    }
+
+    if (!(await this.emailConnectionsService.isFirmMailboxConnected(tenant.id))) {
+      this.logger.log(`Auto-chase skipped for tenant ${tenant.id} (firm mailbox is not connected)`);
       return { sent: 0, skipped: 0 };
     }
 

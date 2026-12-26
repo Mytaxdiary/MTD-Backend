@@ -6,7 +6,12 @@ import { ClientsService } from '../clients/clients.service';
 import { ClientPipelineService } from '../clients/client-pipeline.service';
 import { staffClientWhere } from '../clients/staff-client-scope.util';
 import type { RequestUser } from '../auth/strategies/jwt.strategy';
-import { ChaseLogsService } from '../chase-logs/chase-logs.service';
+import {
+  ChaseLogsService,
+  chaseRowKey,
+  type ChaseBusinessSummary,
+  type ChaseLogSummary,
+} from '../chase-logs/chase-logs.service';
 import { currentChaseQuarter, type QuarterInfo } from '../chase/chase-template-vars.util';
 import type { HmrcFraudRequestContext } from '../hmrc/fraud-prevention.types';
 import {
@@ -17,10 +22,14 @@ import {
 
 export type DashboardClientRow = {
   id: string;
+  /** Unique year-table/kanban key: clientId::businessId */
+  rowKey: string;
+  businessId: string | null;
+  businessName: string;
   name: string;
   invitationStatus: string;
   authorisedAt: string | null;
-  /** Canonical pipeline status for list / kanban / year */
+  /** Canonical pipeline status for year table / kanban */
   pipelineStatus: PipelineStatus;
   /** @deprecated use pipelineStatus — kept briefly for older clients */
   status: PipelineStatus;
@@ -74,6 +83,24 @@ function ymd(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+function businessLabel(b: {
+  tradingName?: string;
+  typeOfBusiness?: string;
+  businessId: string;
+}): string {
+  return b.tradingName?.trim() || b.typeOfBusiness?.replace(/-/g, ' ') || b.businessId;
+}
+
+function persistedStatusForBusiness(
+  persisted: string | null | undefined,
+  submitted: boolean,
+): string | null | undefined {
+  if (submitted) return 'submitted';
+  // A submitted client status must not force every business row to Submitted.
+  if (persisted === 'submitted') return null;
+  return persisted;
 }
 
 function deriveQDots(
@@ -167,16 +194,41 @@ export class DashboardService {
         : new Map();
 
     const authorised = clients.filter((c) => !!c.authorisedAt);
-    const submittedIds = await this.findSubmittedClientIds(
+    const businessesByClient = new Map<
+      string,
+      Array<{ businessId: string; typeOfBusiness: string; tradingName?: string }>
+    >();
+    await mapPool(authorised, 3, async (client) => {
+      const businesses = await this.clientsService.listBusinessIncomeSources(
+        tenantId,
+        client.id,
+        fraudContext,
+      );
+      businessesByClient.set(client.id, businesses);
+    });
+
+    const submittedBusinessKeys = await this.findSubmittedBusinessKeys(
       tenantId,
       authorised,
       quarter,
       fraudContext,
     );
+    const submittedClientIds = new Set(
+      authorised
+        .filter((client) => {
+          const businesses = businessesByClient.get(client.id) ?? [];
+          if (businesses.length === 0) {
+            return [...submittedBusinessKeys].some((key) => key.startsWith(`${client.id}::`));
+          }
+          return businesses.every((b) =>
+            submittedBusinessKeys.has(chaseRowKey(client.id, b.businessId)),
+          );
+        })
+        .map((client) => client.id),
+    );
 
-    if (submittedIds.size > 0) {
-      await this.clientPipelineService.markSubmittedMany(tenantId, [...submittedIds]);
-      // Reload so persisted submitted status is reflected in resolvePipelineStatus.
+    if (submittedClientIds.size > 0) {
+      await this.clientPipelineService.markSubmittedMany(tenantId, [...submittedClientIds]);
       const refreshed = await this.clientRepo.find({
         where,
         order: { createdAt: 'ASC' },
@@ -184,43 +236,88 @@ export class DashboardService {
       clients.splice(0, clients.length, ...refreshed);
     }
 
-    const rows: DashboardClientRow[] = clients.map((c) => {
+    const businessTargets = [
+      ...clients.flatMap((c) =>
+        (businessesByClient.get(c.id) ?? []).map((b) => ({
+          clientId: c.id,
+          businessId: b.businessId,
+        })),
+      ),
+      // Legacy chase logs stored without a businessId still apply to every business row.
+      ...clients.map((c) => ({ clientId: c.id, businessId: null as string | null })),
+    ];
+    const businessChaseMap: Map<string, ChaseBusinessSummary> =
+      businessTargets.length > 0
+        ? await this.chaseLogsService.summaryForBusinesses(
+            tenantId,
+            businessTargets,
+            quarter.periodStartDate,
+          )
+        : new Map();
+
+    const rows: DashboardClientRow[] = [];
+    for (const c of clients) {
       const isAuthorised = !!c.authorisedAt;
-      const summary = summaryMap.get(c.id);
-      const lastChaseAt: Date | null = summary?.lastChaseAt ?? null;
-      const lastStatus = summary?.lastStatus ?? null;
-      const chaseCount = summary?.chaseCount ?? 0;
-      const chasedThisQuarter = chaseCount > 0;
-      const submitted = submittedIds.has(c.id);
+      const clientChase = summaryMap.get(c.id);
+      const businesses = businessesByClient.get(c.id) ?? [];
+      const sources =
+        businesses.length > 0
+          ? businesses
+          : [{ businessId: '', typeOfBusiness: '', tradingName: undefined }];
 
-      const derived = derivePipelineStatus({
-        isAuthorised,
-        submitted,
-        chasedThisQuarter,
-      });
-      const pipelineStatus = resolvePipelineStatus(c.pipelineStatus, derived);
+      for (const business of sources) {
+        const businessId = business.businessId || null;
+        const businessChase = businessId
+          ? businessChaseMap.get(chaseRowKey(c.id, businessId))
+          : undefined;
+        const legacyChase = businessChaseMap.get(chaseRowKey(c.id, null));
+        const chaseSource: ChaseBusinessSummary | ChaseLogSummary | undefined = businessId
+          ? (businessChase?.chaseCount ?? 0) > 0
+            ? businessChase
+            : legacyChase
+          : clientChase;
+        const lastChaseAt: Date | null = chaseSource?.lastChaseAt ?? null;
+        const lastStatus = chaseSource?.lastStatus ?? null;
+        const chaseCount = chaseSource?.chaseCount ?? 0;
+        const submitted = businessId
+          ? submittedBusinessKeys.has(chaseRowKey(c.id, businessId))
+          : [...submittedBusinessKeys].some((key) => key.startsWith(`${c.id}::`));
 
-      return {
-        id: c.id,
-        name: c.name,
-        invitationStatus: c.invitationStatus,
-        authorisedAt: c.authorisedAt?.toISOString() ?? null,
-        pipelineStatus,
-        status: pipelineStatus,
-        stage: pipelineStatus,
-        quarter: `Q${currentQNum}`,
-        deadline: isAuthorised ? quarter.deadlineFormatted : 'N/A',
-        daysLeft: isAuthorised ? -daysOverdue : 0,
-        chase: formatChaseText(lastChaseAt, lastStatus),
-        chaseCount,
-        records:
-          pipelineStatus === 'records-received' ||
-          pipelineStatus === 'ready-for-review' ||
-          pipelineStatus === 'submitted',
-        type: [],
-        ...deriveQDots(isAuthorised, currentQNum, pipelineStatus, daysOverdue),
-      };
-    });
+        const derived = derivePipelineStatus({
+          isAuthorised,
+          submitted,
+          chasedThisQuarter: chaseCount > 0,
+        });
+        const pipelineStatus = resolvePipelineStatus(
+          persistedStatusForBusiness(c.pipelineStatus, submitted),
+          derived,
+        );
+
+        rows.push({
+          id: c.id,
+          rowKey: chaseRowKey(c.id, businessId),
+          businessId,
+          businessName: business.businessId ? businessLabel(business) : '',
+          name: c.name,
+          invitationStatus: c.invitationStatus,
+          authorisedAt: c.authorisedAt?.toISOString() ?? null,
+          pipelineStatus,
+          status: pipelineStatus,
+          stage: pipelineStatus,
+          quarter: `Q${currentQNum}`,
+          deadline: isAuthorised ? quarter.deadlineFormatted : 'N/A',
+          daysLeft: isAuthorised ? -daysOverdue : 0,
+          chase: formatChaseText(lastChaseAt, lastStatus),
+          chaseCount,
+          records:
+            pipelineStatus === 'records-received' ||
+            pipelineStatus === 'ready-for-review' ||
+            pipelineStatus === 'submitted',
+          type: business.typeOfBusiness ? [business.typeOfBusiness] : [],
+          ...deriveQDots(isAuthorised, currentQNum, pipelineStatus, daysOverdue),
+        });
+      }
+    }
 
     const count = (s: PipelineStatus) => rows.filter((r) => r.pipelineStatus === s).length;
 
@@ -242,10 +339,10 @@ export class DashboardService {
   }
 
   /**
-   * Best-effort: mark clients whose current-quarter I&E obligation is fulfilled on HMRC.
+   * Best-effort: mark businesses whose current-quarter I&E obligation is fulfilled on HMRC.
    * Failures are ignored so the dashboard still loads from auth + chase data.
    */
-  private async findSubmittedClientIds(
+  private async findSubmittedBusinessKeys(
     tenantId: string,
     authorised: Client[],
     quarter: QuarterInfo,
@@ -272,11 +369,13 @@ export class DashboardService {
           { fromDate, toDate },
           fraudContext,
         );
-        const details = (res.obligations ?? []).flatMap((o) => o.obligationDetails ?? []);
-        const match = details.find(
-          (d) => d.periodEndDate === periodEndYmd && (d.status === 'fulfilled' || !!d.receivedDate),
-        );
-        if (match) submitted.add(client.id);
+        for (const group of res.obligations ?? []) {
+          const match = (group.obligationDetails ?? []).find(
+            (d) =>
+              d.periodEndDate === periodEndYmd && (d.status === 'fulfilled' || !!d.receivedDate),
+          );
+          if (match) submitted.add(chaseRowKey(client.id, group.businessId));
+        }
       } catch (err) {
         this.logger.debug(`Dashboard submitted check skipped for ${client.id}: ${String(err)}`);
       }

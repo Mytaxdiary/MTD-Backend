@@ -15,7 +15,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request as ExpressRequest } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
-import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { RequireOwner } from '../../common/decorators/require-permission.decorator';
 import { EmailConnectionsService } from './email-connections.service';
 import { EmailCallbackDto } from './dto/email-callback.dto';
 import { EmailConnectQueryDto } from './dto/email-connect-query.dto';
@@ -29,7 +29,6 @@ interface RequestUser {
 @ApiTags('Email')
 @ApiBearerAuth('access-token')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
-@RequirePermission('canChase', 'canViewSettings')
 @Controller('email')
 export class EmailConnectionsController {
   constructor(private readonly emailConnectionsService: EmailConnectionsService) {}
@@ -43,6 +42,7 @@ export class EmailConnectionsController {
   }
 
   @Get('connect')
+  @RequireOwner()
   @ApiOperation({ summary: 'Get Gmail or Outlook OAuth authorize URL' })
   getConnectUrl(@Request() req: ExpressRequest, @Query() query: EmailConnectQueryDto) {
     this.user(req);
@@ -51,6 +51,7 @@ export class EmailConnectionsController {
   }
 
   @Post('callback')
+  @RequireOwner()
   @ApiOperation({ summary: 'Exchange OAuth authorization code and store mailbox tokens' })
   async handleCallback(@Request() req: ExpressRequest, @Body() dto: EmailCallbackDto) {
     const { userId, tenantId } = this.user(req);
@@ -70,18 +71,19 @@ export class EmailConnectionsController {
   }
 
   @Get('status')
-  @ApiOperation({ summary: 'Get current agent email connection status' })
+  @ApiOperation({ summary: 'Get the firm mailbox connection status' })
   async getStatus(@Request() req: ExpressRequest) {
-    const { userId } = this.user(req);
-    return this.emailConnectionsService.getStatus(userId);
+    const { tenantId } = this.user(req);
+    return this.emailConnectionsService.getStatus(tenantId);
   }
 
   @Post('refresh-token')
+  @RequireOwner()
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Refresh agent mailbox access token' })
+  @ApiOperation({ summary: 'Refresh firm mailbox access token' })
   async refreshToken(@Request() req: ExpressRequest) {
-    const { userId } = this.user(req);
-    const connection = await this.emailConnectionsService.refreshTokens(userId);
+    const { tenantId } = this.user(req);
+    const connection = await this.emailConnectionsService.refreshTokens(tenantId);
     return {
       connected: connection.status === 'connected',
       provider: connection.provider,
@@ -93,10 +95,11 @@ export class EmailConnectionsController {
   }
 
   @Delete('disconnect')
+  @RequireOwner()
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Disconnect agent mailbox' })
+  @ApiOperation({ summary: 'Disconnect firm mailbox' })
   async disconnect(@Request() req: ExpressRequest) {
-    const { userId } = this.user(req);
-    await this.emailConnectionsService.disconnect(userId);
+    const { tenantId } = this.user(req);
+    await this.emailConnectionsService.disconnect(tenantId);
   }
 }

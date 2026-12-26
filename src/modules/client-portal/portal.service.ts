@@ -157,10 +157,11 @@ export class PortalService {
           setupUrl,
           expiryDays: SETUP_TOKEN_EXPIRY_DAYS,
         },
-        actingUserId,
+        tenantId,
       );
     } catch (err) {
       this.logger.warn(`Portal invite email failed for client ${clientId}: ${String(err)}`);
+      throw err;
     }
   }
 
@@ -651,10 +652,11 @@ export class PortalService {
           body: dto.body,
           portalUrl: `${frontendUrl}/portal/messages`,
         },
-        actingUserId,
+        tenantId,
       );
     } catch (err) {
       this.logger.warn(`Portal message email failed for client ${clientId}: ${String(err)}`);
+      throw err;
     }
 
     return msg;

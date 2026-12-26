@@ -8,6 +8,7 @@ import { UsersService } from '../users/users.service';
 import { TenantsService } from '../tenants/tenants.service';
 import { MailService } from '../mail/mail.service';
 import { BillingService } from '../billing/billing.service';
+import { EmailConnectionsService } from '../email-connections/email-connections.service';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { EmailVerificationToken } from './entities/email-verification-token.entity';
@@ -130,6 +131,10 @@ describe('AuthService — login()', () => {
         { provide: JwtService, useValue: mockJwtService },
         { provide: ConfigService, useValue: mockConfigService },
         { provide: MailService, useValue: mockMailService },
+        {
+          provide: EmailConnectionsService,
+          useValue: { isFirmMailboxConnected: jest.fn().mockResolvedValue(true) },
+        },
         {
           provide: TurnstileService,
           useValue: { assertValid: jest.fn().mockResolvedValue(undefined), isEnabled: () => false },

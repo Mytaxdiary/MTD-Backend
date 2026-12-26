@@ -6,6 +6,7 @@ import { Tenant } from '../tenants/entities/tenant.entity';
 import { ChaseService } from './chase.service';
 import { ChaseLogsService } from '../chase-logs/chase-logs.service';
 import { ChaseTemplatesService } from '../chase-templates/chase-templates.service';
+import { EmailConnectionsService } from '../email-connections/email-connections.service';
 import type { ChaseClientDto } from './chase.service';
 
 function daysAgoIso(days: number): string {
@@ -47,6 +48,7 @@ describe('ChaseSchedulerService', () => {
   const chaseLogsService = { create: jest.fn() };
   const chaseTemplatesService = { list: jest.fn() };
   const configService = { get: jest.fn() };
+  const emailConnectionsService = { isFirmMailboxConnected: jest.fn() };
 
   const firmOn: Partial<Tenant> = {
     id: 't1',
@@ -70,6 +72,7 @@ describe('ChaseSchedulerService', () => {
       },
     ]);
     chaseLogsService.create.mockResolvedValue({ id: 'log1' });
+    emailConnectionsService.isFirmMailboxConnected.mockResolvedValue(true);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -78,6 +81,7 @@ describe('ChaseSchedulerService', () => {
         { provide: ChaseService, useValue: chaseService },
         { provide: ChaseLogsService, useValue: chaseLogsService },
         { provide: ChaseTemplatesService, useValue: chaseTemplatesService },
+        { provide: EmailConnectionsService, useValue: emailConnectionsService },
         { provide: ConfigService, useValue: configService },
       ],
     }).compile();
@@ -93,6 +97,14 @@ describe('ChaseSchedulerService', () => {
 
   it('skips a firm when auto chase is off', async () => {
     tenantRepo.find.mockResolvedValue([{ ...firmOn, autoChaseEnabled: false }]);
+    await service.runDailyChase();
+    expect(chaseService.listAllNeedsChasing).not.toHaveBeenCalled();
+    expect(chaseLogsService.create).not.toHaveBeenCalled();
+  });
+
+  it('skips a firm when the mailbox is not connected', async () => {
+    tenantRepo.find.mockResolvedValue([firmOn]);
+    emailConnectionsService.isFirmMailboxConnected.mockResolvedValue(false);
     await service.runDailyChase();
     expect(chaseService.listAllNeedsChasing).not.toHaveBeenCalled();
     expect(chaseLogsService.create).not.toHaveBeenCalled();

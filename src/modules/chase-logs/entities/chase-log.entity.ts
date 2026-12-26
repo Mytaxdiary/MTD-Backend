@@ -67,7 +67,7 @@ export class ChaseLog extends TenantAwareBaseEntity {
   @Column({ name: 'from_email', type: 'varchar', length: 255, nullable: true })
   fromEmail?: string;
 
-  /** agent = connected mailbox; system = MAIL_FROM SMTP fallback. */
+  /** agent = firm mailbox. Client chase emails no longer use the system sender. */
   @Column({ name: 'send_via', type: 'varchar', length: 16, nullable: true })
   sendVia?: string;
 }

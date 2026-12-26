@@ -29,6 +29,13 @@ export interface AuthUserResponse {
    * Used to show a complete-firm-details banner in the firm app.
    */
   needsFirmDetails?: boolean;
+  /**
+   * Owner-only: firm Gmail or Outlook is not connected yet.
+   * Used to require mailbox connect after signup.
+   */
+  needsMailboxConnection?: boolean;
+  /** True when the firm Gmail or Outlook mailbox is connected. */
+  firmMailboxConnected?: boolean;
 }
 
 export interface AuthResponse {

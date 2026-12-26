@@ -1,5 +1,5 @@
 /**
- * Single pipeline status used by every dashboard view (list / kanban / year).
+ * Single pipeline status used by every dashboard view (year table / kanban).
  * Priority (highest wins): submitted > ready-for-review > records-received > chased > not-started > pending-invite
  */
 export const PIPELINE_STATUSES = [

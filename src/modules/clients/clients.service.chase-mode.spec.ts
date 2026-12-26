@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { HmrcService } from '../hmrc/hmrc.service';
 import { HmrcApiClient } from '../hmrc/hmrc-api.client';
 import { MailService } from '../mail/mail.service';
+import { EmailConnectionsService } from '../email-connections/email-connections.service';
 import { AppNotificationsService } from '../app-notifications/app-notifications.service';
 import { PortalService } from '../client-portal/portal.service';
 import { ClientPipelineService } from './client-pipeline.service';
@@ -51,6 +52,7 @@ describe('ClientsService chase mode', () => {
         { provide: HmrcService, useValue: {} },
         { provide: HmrcApiClient, useValue: {} },
         { provide: MailService, useValue: {} },
+        { provide: EmailConnectionsService, useValue: {} },
         { provide: AppNotificationsService, useValue: {} },
         { provide: PortalService, useValue: {} },
         { provide: ClientPipelineService, useValue: {} },
